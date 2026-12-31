@@ -41,7 +41,6 @@ const showAll = () => true
 
 const KITCHEN = makeLabel(1, 'Kitchen')
 const BATH = makeLabel(2, 'Bath')
-const ELECTRIC = makeLabel(3, 'Electrical')
 
 function ids(rows: GanttChartRow[]): string[] {
 	return rows.map(row => row.id)
