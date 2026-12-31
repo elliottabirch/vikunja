@@ -1171,7 +1171,11 @@ onUnmounted(() => {
 	align-items: center;
 	box-sizing: border-box;
 	block-size: 40px;
-	background: var(--white);
+	// Same tint as .bg-row in GanttRow, over the opaque base (it is not plain white in the dark theme).
+	background: linear-gradient(
+		hsla(var(--white-h), var(--white-s), var(--white-l), .15),
+		hsla(var(--white-h), var(--white-s), var(--white-l), .15)
+	), var(--white);
 
 	// Same tint as .bg-row-alt in GanttRow, over the opaque base.
 	&.is-alt {
