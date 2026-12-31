@@ -239,10 +239,10 @@ const dateRange = computed({
 	}
 }
 
-// The two selects sit side by side and take the space of one field.
+// The two selects sit side by side. A little wider than one field, so "By start date" is not cut off.
 .gantt-view-settings {
 	display: flex;
-	inline-size: 33%;
+	inline-size: 40%;
 	padding-inline-end: .5rem;
 
 	.field {
