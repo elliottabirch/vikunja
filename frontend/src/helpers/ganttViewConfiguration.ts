@@ -108,6 +108,9 @@ export function toggleCollapsedTask(config: GanttViewConfiguration, taskId: numb
 }
 
 /**
+ * Not used by the chart wiring: it rewrites `section_order` from what is on screen, which loses the
+ * place of sections that are not on screen now. Use `applySectionOrder` instead.
+ *
  * Writes the section order that is currently on screen (`visibleOrder`) into `section_order`
  * and moves the entry at `fromIndex` to `toIndex` (both indexes into `visibleOrder`).
  * An index outside the list leaves the order as the visible one.
@@ -129,7 +132,13 @@ export function moveSection(
 	return next
 }
 
-/** Drops ids that no longer exist (deleted labels, deleted or unloaded tasks). */
+/**
+ * Not used by the chart wiring: tasks outside the date range are not loaded, so pruning by the
+ * loaded ids would throw away the collapsed state and section order of tasks and labels that
+ * are only off screen for now. The lists are bounded with `capGanttViewConfiguration` instead.
+ *
+ * Drops ids that no longer exist (deleted labels, deleted or unloaded tasks).
+ */
 export function pruneGanttViewConfiguration(
 	config: GanttViewConfiguration,
 	knownSectionKeys: number[],
@@ -141,6 +150,65 @@ export function pruneGanttViewConfiguration(
 	next.section_order = next.section_order.filter(key => sectionKeys.has(key))
 	next.collapsed_sections = next.collapsed_sections.filter(key => sectionKeys.has(key))
 	next.collapsed_tasks = next.collapsed_tasks.filter(id => taskIds.has(id))
+	return next
+}
+
+/**
+ * Applies a section drop to `section_order`. `visibleOrderAfterDrop` is the order of the sections
+ * on screen once the drop has happened and `draggedKey` is the section that moved.
+ *
+ * Keys in the stored order that are not on screen (their tasks are outside the date range) keep
+ * their place: the dragged key is taken out of the full order and put directly before the key
+ * that follows it on screen, or, when it is now last on screen, directly after the key before it.
+ */
+export function applySectionOrder(
+	config: GanttViewConfiguration,
+	visibleOrderAfterDrop: number[],
+	draggedKey: number,
+): GanttViewConfiguration {
+	const next = cloneConfiguration(config)
+	const visible = normalizeIntegerList(visibleOrderAfterDrop)
+
+	// Without the dragged key the visible keys are in the order they had before the drop.
+	const full = [...next.section_order]
+	for (const key of visible) {
+		if (key !== draggedKey && !full.includes(key)) {
+			full.push(key)
+		}
+	}
+
+	const draggedIndexOnScreen = visible.indexOf(draggedKey)
+	const following = draggedIndexOnScreen === -1 ? undefined : visible[draggedIndexOnScreen + 1]
+	const preceding = draggedIndexOnScreen === -1 ? undefined : visible[draggedIndexOnScreen - 1]
+	if (following === undefined && preceding === undefined) {
+		// Nothing to place it against: it stays where it is, or goes last when it was not listed.
+		if (draggedIndexOnScreen !== -1 && !full.includes(draggedKey)) {
+			full.push(draggedKey)
+		}
+		next.section_order = full
+		return next
+	}
+
+	const withoutDragged = full.filter(key => key !== draggedKey)
+	if (following !== undefined) {
+		withoutDragged.splice(withoutDragged.indexOf(following), 0, draggedKey)
+	} else {
+		withoutDragged.splice(withoutDragged.indexOf(preceding!) + 1, 0, draggedKey)
+	}
+	next.section_order = withoutDragged
+	return next
+}
+
+/** The server refuses more than 1000 entries per list; the cap leaves room to grow. */
+const MAX_LIST_ENTRIES = 900
+
+/** Keeps at most the newest 900 entries (the end of the list) of each list. */
+export function capGanttViewConfiguration(config: GanttViewConfiguration): GanttViewConfiguration {
+	const next = cloneConfiguration(config)
+	const newest = (list: number[]) => list.length > MAX_LIST_ENTRIES ? list.slice(-MAX_LIST_ENTRIES) : list
+	next.section_order = newest(next.section_order)
+	next.collapsed_sections = newest(next.collapsed_sections)
+	next.collapsed_tasks = newest(next.collapsed_tasks)
 	return next
 }
 
