@@ -1,4 +1,4 @@
-name: Build collapse image
+name: Build fork image
 
 on:
   push:
@@ -12,7 +12,7 @@ permissions:
 
 env:
   # The single place to bump the image version.
-  IMAGE_VERSION: 2.8.0-collapse3
+  IMAGE_VERSION: 2.8.0-fork4
 
 jobs:
   build:
@@ -49,7 +49,7 @@ jobs:
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.licenses=AGPL-3.0-or-later
-            org.opencontainers.image.description=Vikunja 2.8.0 with collapsible subtasks in the list view
+            org.opencontainers.image.description=Vikunja 2.8.0 with collapsible subtasks in the List view and the Gantt changes (sticky date header, manual row order, grouping by label, settings shared per view). Carries one database migration, 20261230155024, which adds a nullable column to project_views.
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
