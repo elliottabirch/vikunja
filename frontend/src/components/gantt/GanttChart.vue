@@ -14,10 +14,18 @@
 			<div class="gantt-header-row">
 				<!-- Opaque corner over the row grip column, so rows scrolling under the header never show through it -->
 				<div
-					v-if="gripGutter > 0"
+					v-if="leftGutter > 0"
 					class="gantt-header-corner"
-					aria-hidden="true"
-				/>
+					:style="{inlineSize: `${leftGutter}px`, paddingInlineStart: `${gripWidthPx}px`}"
+					:aria-hidden="showTaskNames ? undefined : 'true'"
+				>
+					<span
+						v-if="showTaskNames"
+						class="gantt-header-corner-title"
+					>
+						{{ $t('project.gantt.taskNameColumn') }}
+					</span>
+				</div>
 				<GanttTimelineHeader
 					:timeline-data="timelineData"
 					:day-width-pixels="dayWidthPixels"
@@ -25,7 +33,7 @@
 			</div>
 
 			<GanttVerticalGridLines
-				:style="{insetInlineStart: `${gripGutter}px`}"
+				:style="{insetInlineStart: `${leftGutter}px`}"
 				:timeline-data="timelineData"
 				:total-width="totalWidth"
 				:height="ganttRows.length * 40"
@@ -49,7 +57,7 @@
 							:style="{
 								top: `${band.startIndex * ROW_HEIGHT}px`,
 								height: `${(band.endIndex - band.startIndex + 1) * ROW_HEIGHT}px`,
-								left: `${gripGutter + band.left}px`,
+								left: `${leftGutter + band.left}px`,
 								width: `${band.width}px`,
 							}"
 						/>
@@ -81,17 +89,36 @@
 									:class="{'is-row-dragged': isRowDimmed(index)}"
 								>
 									<div class="gantt-row-inner">
-										<button
-											v-if="reorderable"
-											type="button"
-											class="gantt-row-grip"
-											:class="{'is-alt': index % 2}"
-											:aria-label="$t('project.gantt.reorderRow', {task: row.node.task.title})"
-											:title="row.node.task.title"
-											@pointerdown="startRowDrag(index, $event)"
+										<!-- Grip and name move as one sticky block at the left edge of the scroll area -->
+										<div
+											v-if="leftGutter > 0"
+											class="gantt-row-lead"
+											:class="{'is-alt': index % 2, 'has-name': showTaskNames}"
+											:style="{inlineSize: `${leftGutter}px`}"
 										>
-											<Icon icon="grip-lines" />
-										</button>
+											<button
+												v-if="reorderable"
+												type="button"
+												class="gantt-row-grip"
+												:aria-label="$t('project.gantt.reorderRow', {task: row.node.task.title})"
+												@pointerdown="startRowDrag(index, $event)"
+											>
+												<Icon icon="grip-lines" />
+											</button>
+											<button
+												v-if="showTaskNames"
+												type="button"
+												class="gantt-row-name"
+												:class="{'is-done': row.node.task.done}"
+												:style="{paddingInlineStart: `${NAME_INDENT_BASE + row.node.indentLevel * NAME_INDENT_PER_LEVEL}px`}"
+												:data-task-id="row.node.task.id"
+												:title="row.node.task.title"
+												@keydown.stop
+												@click="openTaskById(row.node.task.id)"
+											>
+												{{ row.node.task.title }}
+											</button>
+										</div>
 										<div class="gantt-row-content">
 											<GanttRowBars
 												:bars="ganttBars[index] ?? []"
@@ -120,7 +147,7 @@
 						</div>
 						<GanttRelationArrows
 							v-if="relationArrows.length > 0"
-							:style="{insetInlineStart: `${gripGutter}px`}"
+							:style="{insetInlineStart: `${leftGutter}px`}"
 							:arrows="relationArrows"
 							:width="totalWidth"
 							:height="totalHeight"
@@ -143,6 +170,7 @@ import {useDayjsLanguageSync} from '@/i18n/useDayjsLanguageSync'
 import {getHexColor} from '@/helpers/task'
 import {buildGanttTaskTree, type GanttTaskTreeNode} from '@/helpers/ganttTaskTree'
 import {buildRelationArrows, type GanttBarPosition, type GanttArrow} from '@/helpers/ganttRelationArrows'
+import {nameColumnWidth} from '@/helpers/ganttNameColumn'
 import {getRowReorder, type RowReorder} from '@/helpers/ganttRowReorder'
 import {buildGanttRows, sectionOrderAfterDrop, taskDropSlotRange, toReorderRows, type GanttChartRow} from '@/helpers/ganttRows'
 import {
@@ -179,6 +207,8 @@ const props = defineProps<{
 	defaultTaskStartDate: DateISO
 	defaultTaskEndDate: DateISO
 	reorderable?: boolean
+	// A column with the task names, pinned at the left edge of the chart
+	showTaskNames?: boolean
 	// The settings shared by everyone who opens this view. Without it the chart uses the defaults
 	// and keeps what the user toggles for as long as it is mounted.
 	configuration?: GanttViewConfiguration
@@ -192,9 +222,15 @@ const emit = defineEmits<{
 
 const DAY_WIDTH_PIXELS_MIN = 30
 const ROW_GRIP_WIDTH = 24
-// The grips get their own column; everything positioned on the timeline starts after it.
-const gripGutter = computed(() => props.reorderable ? ROW_GRIP_WIDTH : 0)
 const gripWidth = `${ROW_GRIP_WIDTH}px`
+const NAME_INDENT_BASE = 8
+const NAME_INDENT_PER_LEVEL = 12
+// The width the chart had when it was last measured; the name column is a share of it.
+const containerWidth = ref(0)
+// The grips and the task names get their own columns; everything positioned on the timeline starts after them.
+const gripWidthPx = computed(() => props.reorderable ? ROW_GRIP_WIDTH : 0)
+const nameWidth = computed(() => props.showTaskNames ? nameColumnWidth(containerWidth.value) : 0)
+const leftGutter = computed(() => nameWidth.value + gripWidthPx.value)
 const dayWidthPixels = ref(0)
 let resizeObserver: ResizeObserver | undefined
 
@@ -371,13 +407,15 @@ function updateDayWidthPixels() {
 
 	// clientWidth, not the rect: it excludes the vertical scrollbar of the scroll area
 	const width = node.clientWidth
+	// before the day width: the name column is a share of the chart width and takes room from the timeline
+	containerWidth.value = width
 	const styles = window.getComputedStyle(node)
 
 	const marginLeft = parseFloat(styles.marginLeft) || 0
 	const marginRight = parseFloat(styles.marginRight) || 0
 
 	// max width without overflow
-	const maxWidth = width - marginLeft - marginRight - gripGutter.value
+	const maxWidth = width - marginLeft - marginRight - leftGutter.value
 
 	const dayCount = Math.ceil(
 		(dateToDate.value.valueOf() - dateFromDate.value.valueOf()) / MILLISECONDS_A_DAY,
@@ -452,7 +490,7 @@ onBeforeUnmount(() => {
 })
 
 watch(
-	[dateFromDate, dateToDate, gripGutter],
+	[dateFromDate, dateToDate, leftGutter],
 	async () => {
 		await nextTick()
 		updateDayWidthPixels()
@@ -777,9 +815,13 @@ function updateGanttTask(id: string, newStart: Date, newEnd: Date) {
 }
 
 function openTask(bar: GanttBarModel) {
+	openTaskById(bar.id)
+}
+
+function openTaskById(id: string | number) {
 	router.push({
 		name: 'task.detail',
-		params: {id: bar.id},
+		params: {id: String(id)},
 		state: {backdropView: router.currentRoute.value.fullPath},
 	})
 }
@@ -1056,15 +1098,30 @@ onUnmounted(() => {
 	background: var(--white);
 }
 
-// Same height as the header (stretched by the flex row), same bottom border.
+// Same height as the header (stretched by the flex row), same bottom border. Its width and the
+// padding that lines the heading up with the task names are set inline (they follow the chart width).
 .gantt-header-corner {
 	position: sticky;
 	inset-inline-start: 0;
 	z-index: 11;
+	display: flex;
 	flex: none;
-	inline-size: v-bind(gripWidth);
+	align-items: flex-end;
+	box-sizing: border-box;
 	background: var(--white);
 	border-block-end: 1px solid var(--grey-200);
+}
+
+.gantt-header-corner-title {
+	min-inline-size: 0;
+	padding-block-end: .35rem;
+	padding-inline: 8px .25rem;
+	overflow: hidden;
+	font-size: .8rem;
+	font-weight: 600;
+	color: var(--grey-500);
+	text-overflow: ellipsis;
+	white-space: nowrap;
 }
 
 .gantt-chart-wrapper {
@@ -1102,12 +1159,31 @@ onUnmounted(() => {
 	inline-size: 100%;
 }
 
-// Sticky and opaque so it stays reachable while the timeline scrolls and bars pass underneath;
-// above the bar layer (.gantt-row-bars, z-index 4).
-.gantt-row-grip {
+// The grip and the task name, one block that is sticky and opaque so it stays reachable while the
+// timeline scrolls and bars pass underneath; above the bar layer (.gantt-row-bars, z-index 4).
+.gantt-row-lead {
 	position: sticky;
 	inset-inline-start: 0;
 	z-index: 5;
+	display: flex;
+	flex: none;
+	align-items: center;
+	box-sizing: border-box;
+	block-size: 40px;
+	background: var(--white);
+
+	// Same tint as .bg-row-alt in GanttRow, over the opaque base.
+	&.is-alt {
+		background: linear-gradient(hsla(var(--grey-100-hsl), .5), hsla(var(--grey-100-hsl), .5)), var(--white);
+	}
+}
+
+// The line between the name column and the timeline
+.gantt-row-lead.has-name {
+	border-inline-end: 1px solid var(--grey-200);
+}
+
+.gantt-row-grip {
 	display: flex;
 	flex-shrink: 0;
 	align-items: center;
@@ -1116,19 +1192,41 @@ onUnmounted(() => {
 	block-size: 40px;
 	padding: 0;
 	border: 0;
-	background: var(--white);
+	background: transparent;
 	color: var(--grey-400);
 	cursor: grab;
 	touch-action: none;
 
-	// Same tint as .bg-row-alt in GanttRow, over the opaque base.
-	&.is-alt {
-		background: linear-gradient(hsla(var(--grey-100-hsl), .5), hsla(var(--grey-100-hsl), .5)), var(--white);
-	}
-
 	&:hover,
 	&:focus-visible {
 		color: var(--grey-700);
+	}
+}
+
+.gantt-row-name {
+	flex: 1 1 0;
+	min-inline-size: 0;
+	block-size: 100%;
+	padding-block: 0;
+	padding-inline-end: .5rem;
+	border: 0;
+	background: transparent;
+	color: var(--grey-800);
+	font-size: .85rem;
+	text-align: start;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	overflow: hidden;
+	cursor: pointer;
+
+	&:hover,
+	&:focus-visible {
+		color: var(--primary);
+	}
+
+	&.is-done {
+		color: var(--grey-500);
+		text-decoration: line-through;
 	}
 }
 
