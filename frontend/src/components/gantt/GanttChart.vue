@@ -87,6 +87,7 @@
 											class="gantt-row-grip"
 											:class="{'is-alt': index % 2}"
 											:aria-label="$t('project.gantt.reorderRow', {task: row.node.task.title})"
+											:title="row.node.task.title"
 											@pointerdown="startRowDrag(index, $event)"
 										>
 											<Icon icon="grip-lines" />
