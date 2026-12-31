@@ -5,7 +5,7 @@
 		height="40"
 		xmlns="http://www.w3.org/2000/svg"
 		role="img"
-		:aria-label="$t('project.gantt.taskBarsForRow', { rowId })"
+		:aria-label="$t('project.gantt.taskBarsForRow', { rowId: rowLabel ?? rowId })"
 		:data-row-id="rowId"
 	>
 		<GanttBarPrimitive
@@ -237,6 +237,8 @@ const props = defineProps<{
 	focusedRow: string | null
 	focusedCell: number | null
 	rowId: string
+	// What the row is called for screen readers; defaults to the row id
+	rowLabel?: string
 	isParent: boolean
 	isCollapsed: boolean
 }>()
