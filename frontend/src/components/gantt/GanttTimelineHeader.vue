@@ -108,9 +108,8 @@ const monthGroups = computed(() => {
 .gantt-timeline {
 	background: var(--white);
 	border-block-end: 1px solid var(--grey-200);
-	position: sticky;
-	inset-block-start: 0;
-	z-index: 10;
+	// Sticks as part of .gantt-header-row in GanttChart (with the corner cell), not on its own.
+	flex: none;
 }
 
 .gantt-timeline-months {

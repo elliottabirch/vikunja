@@ -1,3 +1,4 @@
+import type {Page} from '@playwright/test'
 import {test, expect} from '../../support/fixtures'
 import dayjs from 'dayjs'
 import {TaskFactory} from '../../factories/task'
@@ -183,5 +184,153 @@ test.describe('Project View Gantt', () => {
 		// Verify the date range query parameters are preserved
 		await expect(page).toHaveURL(/dateFrom=2022-09-25/)
 		await expect(page).toHaveURL(/dateTo=2022-11-05/)
+	})
+})
+
+test.describe('sticky date header', () => {
+	const SHOTS = '/tmp/claude-1000/s/440456719435/scratchpad/06'
+	const ROWS = 40
+
+	async function createDatedTasks(count: number) {
+		const now = new Date()
+		await ProjectFactory.create(1)
+		await ProjectViewFactory.create(1, {id: 2, project_id: 1, view_kind: 1})
+		await TaskFactory.create(count, {
+			start_date: now.toISOString(),
+			end_date: new Date(new Date(now).setDate(now.getDate() + 4)).toISOString(),
+		})
+	}
+
+	async function scrollChart(page: Page, top: number, left: number) {
+		await page.locator('.gantt-container').evaluate((el, [t, l]) => {
+			el.scrollTop = t
+			el.scrollLeft = l
+		}, [top, left])
+	}
+
+	// For the pictures: bring the chart to the navbar, scrolled to where the bars are
+	async function frameChart(page: Page, top: number, left: number) {
+		await page.evaluate(() => {
+			const box = document.querySelector('.gantt-container')!.getBoundingClientRect()
+			window.scrollBy(0, box.top - 64)
+		})
+		await scrollChart(page, top, left)
+	}
+
+	async function expectHeaderOnScreen(page: Page) {
+		const navbar = await page.locator('.navbar').first().boundingBox()
+		const header = await page.locator('.gantt-timeline-months').boundingBox()
+		const viewport = page.viewportSize()
+		expect(navbar).not.toBeNull()
+		expect(header).not.toBeNull()
+		expect(header!.y).toBeGreaterThanOrEqual(navbar!.y + navbar!.height - 0.5)
+		expect(header!.y + header!.height).toBeLessThanOrEqual(viewport!.height)
+	}
+
+	test('keeps the header on screen on a desktop viewport while the chart scrolls down and sideways', async ({authenticatedPage: page}) => {
+		await page.setViewportSize({width: 1440, height: 900})
+		await createDatedTasks(ROWS)
+		await page.goto('/projects/1/2')
+		await expect(page.locator('.gantt-rows .gantt-row-bars')).toHaveCount(ROWS)
+
+		const container = page.locator('.gantt-container')
+		const dayCell = page.locator('.gantt-timeline-days .timeunit').nth(2)
+		const dayBefore = await dayCell.boundingBox()
+		expect(dayBefore).not.toBeNull()
+
+		await scrollChart(page, 800, 0)
+		expect(await container.evaluate(el => el.scrollTop)).toBeGreaterThan(500)
+		await expectHeaderOnScreen(page)
+
+		await scrollChart(page, 800, 600)
+		expect(await container.evaluate(el => el.scrollLeft)).toBeGreaterThan(300)
+		await expectHeaderOnScreen(page)
+
+		const containerBox = await container.boundingBox()
+		const dayAfter = await dayCell.boundingBox()
+		expect(dayAfter!.x + dayAfter!.width).toBeLessThanOrEqual(containerBox!.x + 1)
+
+		await frameChart(page, 800, 400)
+		await page.screenshot({path: `${SHOTS}/sticky-desktop.png`})
+	})
+
+	test('keeps the header on screen on a phone viewport while the chart scrolls', async ({authenticatedPage: page}) => {
+		await page.setViewportSize({width: 390, height: 844})
+		await createDatedTasks(ROWS)
+		await page.goto('/projects/1/2')
+		await expect(page.locator('.gantt-rows .gantt-row-bars')).toHaveCount(ROWS)
+
+		await scrollChart(page, 800, 0)
+		await expectHeaderOnScreen(page)
+		await scrollChart(page, 800, 600)
+		await expectHeaderOnScreen(page)
+
+		await frameChart(page, 800, 400)
+		await page.screenshot({path: `${SHOTS}/sticky-phone.png`})
+	})
+
+	test('shows nothing but the header at the top-left corner when rows are in manual order', async ({authenticatedPage: page}) => {
+		await page.setViewportSize({width: 1440, height: 900})
+		await createDatedTasks(ROWS)
+		await page.goto('/projects/1/2?order=manual')
+		await expect(page.locator('.gantt-rows .gantt-row-grip')).toHaveCount(ROWS)
+
+		await scrollChart(page, 800, 600)
+		const box = await page.locator('.gantt-container').boundingBox()
+		expect(box).not.toBeNull()
+
+		// Several points over the 24px grip column, from the very top to the bottom of the header
+		const header = await page.locator('.gantt-header-row').boundingBox()
+		const probes = [2, header!.height / 2, header!.height - 2]
+		for (const dy of probes) {
+			const hit = await page.evaluate(([x, y]) => {
+				const el = document.elementFromPoint(x, y)
+				return {
+					inHeader: Boolean(el?.closest('.gantt-header-row')),
+					onGripOrBar: Boolean(el?.closest('.gantt-row-grip, .gantt-bar')),
+				}
+			}, [box!.x + 12, box!.y + dy])
+			expect(hit).toEqual({inHeader: true, onGripOrBar: false})
+		}
+
+		await frameChart(page, 800, 400)
+		await page.screenshot({path: `${SHOTS}/sticky-corner.png`})
+	})
+
+	test('does not add a vertical scrollbar to a short chart', async ({authenticatedPage: page}) => {
+		await page.setViewportSize({width: 1440, height: 900})
+		await createDatedTasks(3)
+		await page.goto('/projects/1/2')
+		await expect(page.locator('.gantt-rows .gantt-row-bars')).toHaveCount(3)
+
+		const sizes = await page.locator('.gantt-container').evaluate(el => ({scrollHeight: el.scrollHeight, clientHeight: el.clientHeight}))
+		expect(sizes.scrollHeight).toBeLessThanOrEqual(sizes.clientHeight)
+	})
+
+	test('still drags a bar after the chart was scrolled down', async ({authenticatedPage: page}) => {
+		await page.setViewportSize({width: 1440, height: 900})
+		await createDatedTasks(ROWS)
+		await page.goto('/projects/1/2')
+		await expect(page.locator('.gantt-rows .gantt-row-bars')).toHaveCount(ROWS)
+		const taskUpdatePromise = page.waitForResponse(response =>
+			response.url().includes('/tasks/') && response.request().method() === 'PATCH',
+		)
+
+		await scrollChart(page, 200, 0)
+
+		const bar = page.locator('.gantt-rows .gantt-row-bars .gantt-bar').nth(8)
+		await bar.scrollIntoViewIfNeeded()
+		const barBox = await bar.boundingBox()
+		expect(barBox).not.toBeNull()
+		const startX = barBox!.x + barBox!.width / 2
+		const startY = barBox!.y + barBox!.height / 2
+
+		await bar.dispatchEvent('pointerdown', {clientX: startX, clientY: startY, pointerId: 1, which: 1})
+		await page.waitForTimeout(100)
+		await bar.dispatchEvent('pointermove', {clientX: startX + 10, clientY: startY, pointerId: 1})
+		await bar.dispatchEvent('pointermove', {clientX: startX + 150, clientY: startY, pointerId: 1})
+		await bar.dispatchEvent('pointerup', {clientX: startX + 150, clientY: startY, pointerId: 1})
+
+		await taskUpdatePromise
 	})
 })

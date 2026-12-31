@@ -11,11 +11,18 @@
 		:aria-label="$t('project.gantt.chartLabel')"
 	>
 		<div class="gantt-chart-wrapper">
-			<GanttTimelineHeader
-				:timeline-data="timelineData"
-				:day-width-pixels="dayWidthPixels"
-				:style="{marginInlineStart: `${gripGutter}px`}"
-			/>
+			<div class="gantt-header-row">
+				<!-- Opaque corner over the row grip column, so rows scrolling under the header never show through it -->
+				<div
+					v-if="gripGutter > 0"
+					class="gantt-header-corner"
+					aria-hidden="true"
+				/>
+				<GanttTimelineHeader
+					:timeline-data="timelineData"
+					:day-width-pixels="dayWidthPixels"
+				/>
+			</div>
 
 			<GanttVerticalGridLines
 				:style="{insetInlineStart: `${gripGutter}px`}"
@@ -340,14 +347,15 @@ function updateDayWidthPixels() {
 	const node = ganttContainer.value
 	if (!node) return
 
-	const rect = node.getBoundingClientRect()
+	// clientWidth, not the rect: it excludes the vertical scrollbar of the scroll area
+	const width = node.clientWidth
 	const styles = window.getComputedStyle(node)
 
 	const marginLeft = parseFloat(styles.marginLeft) || 0
 	const marginRight = parseFloat(styles.marginRight) || 0
 
 	// max width without overflow
-	const maxWidth = rect.width - marginLeft - marginRight - gripGutter.value
+	const maxWidth = width - marginLeft - marginRight - gripGutter.value
 
 	const dayCount = Math.ceil(
 		(dateToDate.value.valueOf() - dateFromDate.value.valueOf()) / MILLISECONDS_A_DAY,
@@ -890,9 +898,35 @@ onUnmounted(() => {
 </script>
 
 <style scoped lang="scss">
+// The chart is its own scroll area in both directions, so the date header (sticky to
+// the top of this box) stays on screen while the rows scroll. max-block-size keeps a
+// short chart short; the 1rem leaves room for the task form's top margin and the page edge.
 .gantt-container {
-	overflow-x: auto;
+	overflow: auto;
 	min-inline-size: 100%;
+	max-block-size: calc(100vh - #{$navbar-height} - 1rem);
+	max-block-size: calc(100dvh - #{$navbar-height} - 1rem);
+}
+
+// Sticks to the top of .gantt-container. Above rows, bars, grips (z-index 5 inside
+// .gantt-rows, which is a stacking context at z-index 2), the drop indicator and the arrows.
+.gantt-header-row {
+	display: flex;
+	position: sticky;
+	inset-block-start: 0;
+	z-index: 10;
+	background: var(--white);
+}
+
+// Same height as the header (stretched by the flex row), same bottom border.
+.gantt-header-corner {
+	position: sticky;
+	inset-inline-start: 0;
+	z-index: 11;
+	flex: none;
+	inline-size: v-bind(gripWidth);
+	background: var(--white);
+	border-block-end: 1px solid var(--grey-200);
 }
 
 .gantt-chart-wrapper {
