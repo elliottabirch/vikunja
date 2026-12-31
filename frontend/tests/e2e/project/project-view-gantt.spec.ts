@@ -349,6 +349,8 @@ test.describe('grouping and remembered arrangement', () => {
 	const SHOTS = '/tmp/claude-1000/s/440456719435/scratchpad/09'
 	const VIEW_URL = '/projects/1/2'
 	const VIEW_API = /\/projects\/1\/views\/2$/
+	// The one Gantt setting that is kept on the device (the task name column), not on the view
+	const DEVICE_SETTING_KEY = 'ganttShowTaskNames'
 
 	// Label ids: kitchen 1, outside 2, stairs 3. Task ids, with the label each carries:
 	//   1 kitchen (parent of 2), 2 kitchen (subtask of 1), 3 kitchen, 4 outside, 5 outside, 6 stairs, 7 stairs, 8 no label
@@ -613,7 +615,7 @@ test.describe('grouping and remembered arrangement', () => {
 			await other.goto(VIEW_URL)
 			await expect(other.locator('.gantt-section-row')).toHaveCount(4)
 			expect(await chartRowIds(other)).toEqual(GROUPED_ROWS)
-			expect(await other.evaluate(() => Object.keys(window.localStorage).filter(key => key.toLowerCase().includes('gantt')))).toEqual([])
+			expect(await other.evaluate(deviceKey => Object.keys(window.localStorage).filter(key => key.toLowerCase().includes('gantt') && key !== deviceKey), DEVICE_SETTING_KEY)).toEqual([])
 		} finally {
 			await context.close()
 		}
