@@ -1,5 +1,5 @@
 import {describe, expect, it} from 'vitest'
-import {buildGanttRows, sectionOrderAfterDrop, toReorderRows, type GanttChartRow} from './ganttRows'
+import {buildGanttRows, sectionOrderAfterDrop, taskDropSlotRange, toReorderRows, type GanttChartRow} from './ganttRows'
 import {getRowReorder} from './ganttRowReorder'
 import {defaultGanttViewConfiguration, NO_LABEL_SECTION, type GanttViewConfiguration} from './ganttViewConfiguration'
 import type {Label, Task as ITask} from '@/client/generated'
@@ -284,6 +284,27 @@ describe('reordering with section rows', () => {
 		const rows = buildGanttRows(tasks, {configuration, isTaskShown: showAll})
 		expect(sectionOrderAfterDrop(rows, 1, {position: 5, indicatorRow: 0})).toBeNull()
 		expect(sectionOrderAfterDrop(rows, 99, {position: 5, indicatorRow: 0})).toBeNull()
+	})
+})
+
+describe('taskDropSlotRange', () => {
+	const tasks = board()
+
+	it('limits a task row to the rows of its own section, up to the boundary above the next section row', () => {
+		const rows = buildGanttRows(tasks, {configuration: config({group_by: 'label'}), isTaskShown: showAll})
+		expect(ids(rows)).toEqual(['section-2', 'task-5', 'section-1', 'task-1', 'task-2', 'task-3', 'task-4', 'section-0', 'task-6'])
+		expect(taskDropSlotRange(rows, 1)).toEqual({min: 1, max: 2})
+		expect(taskDropSlotRange(rows, 3)).toEqual({min: 3, max: 7})
+		expect(taskDropSlotRange(rows, 6)).toEqual({min: 3, max: 7})
+		expect(taskDropSlotRange(rows, 8)).toEqual({min: 8, max: 9})
+	})
+
+	it('does not limit a section row, a row without sections, or an unknown index', () => {
+		const grouped = buildGanttRows(tasks, {configuration: config({group_by: 'label'}), isTaskShown: showAll})
+		expect(taskDropSlotRange(grouped, 0)).toBeNull()
+		expect(taskDropSlotRange(grouped, 99)).toBeNull()
+		const flat = buildGanttRows(tasks, {configuration: config(), isTaskShown: showAll})
+		expect(taskDropSlotRange(flat, 0)).toBeNull()
 	})
 })
 

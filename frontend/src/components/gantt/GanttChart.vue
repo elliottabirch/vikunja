@@ -143,7 +143,7 @@ import {getHexColor} from '@/helpers/task'
 import {buildGanttTaskTree, type GanttTaskTreeNode} from '@/helpers/ganttTaskTree'
 import {buildRelationArrows, type GanttBarPosition, type GanttArrow} from '@/helpers/ganttRelationArrows'
 import {getRowReorder, type RowReorder} from '@/helpers/ganttRowReorder'
-import {buildGanttRows, sectionOrderAfterDrop, toReorderRows, type GanttChartRow} from '@/helpers/ganttRows'
+import {buildGanttRows, sectionOrderAfterDrop, taskDropSlotRange, toReorderRows, type GanttChartRow} from '@/helpers/ganttRows'
 import {
 	applySectionOrder,
 	defaultGanttViewConfiguration,
@@ -664,7 +664,13 @@ function startRowDrag(index: number, event: PointerEvent) {
 		if (draggedIndex === -1) return
 		const offset = lastPointerY - rowsElement.getBoundingClientRect().top
 		const slot = Math.min(Math.max(Math.round(offset / ROW_HEIGHT), 0), chartRows.value.length)
-		rowDrag.value = {index: draggedIndex, reorder: getRowReorder(reorderRows.value, draggedIndex, slot)}
+		// A task stays in its section: a slot over another section is not a drop target
+		const allowed = taskDropSlotRange(chartRows.value, draggedIndex)
+		const outsideSection = allowed !== null && (slot < allowed.min || slot > allowed.max)
+		rowDrag.value = {
+			index: draggedIndex,
+			reorder: outsideSection ? null : getRowReorder(reorderRows.value, draggedIndex, slot),
+		}
 	}
 
 	// The container scrolls while the pointer is held near its top or bottom edge; the drop slot follows the scrolling

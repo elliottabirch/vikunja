@@ -269,6 +269,29 @@ describe('GanttChart.vue', () => {
 			expect(mountBoard(config({group_by: 'none'})).findAll('.gantt-section-grip')).toHaveLength(0)
 		})
 
+		it('keeps a task in its section: a drop over another section does nothing', async () => {
+			const wrapper = mountBoard(config({row_order: 'manual'}))
+
+			// Row 40px each: section-1, task-1, task-2, task-3, section-2, task-4 (slot 5 to 6), ...
+			await wrapper.findAll('.gantt-row-grip')[0].trigger('pointerdown', {clientY: 40})
+			document.dispatchEvent(new PointerEvent('pointermove', {clientY: 240}))
+			await nextTick()
+			expect(wrapper.find('.gantt-row-drop-indicator').exists()).toBe(false)
+			document.dispatchEvent(new PointerEvent('pointerup'))
+			await nextTick()
+			expect(wrapper.emitted('update:position')).toBeUndefined()
+
+			// The same drag ending inside its own section still moves the task
+			await wrapper.findAll('.gantt-row-grip')[0].trigger('pointerdown', {clientY: 40})
+			document.dispatchEvent(new PointerEvent('pointermove', {clientY: 120}))
+			await nextTick()
+			expect(wrapper.find('.gantt-row-drop-indicator').exists()).toBe(true)
+			document.dispatchEvent(new PointerEvent('pointerup'))
+			await nextTick()
+			expect(wrapper.emitted('update:position')).toHaveLength(1)
+			expect(wrapper.emitted('update:position')![0][0]).toBe(1)
+		})
+
 		it('emits the new section order when a section row is dropped on another slot', async () => {
 			const wrapper = mountBoard(config())
 

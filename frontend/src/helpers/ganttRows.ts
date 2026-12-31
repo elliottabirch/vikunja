@@ -131,6 +131,37 @@ export function toReorderRows(rows: GanttChartRow[], tasks: Map<number, TaskResp
 }
 
 /**
+ * The drop slots (row boundaries, as `getRowReorder` takes them) at which the task row at
+ * `draggedRowIndex` may be dropped: from just below its own section row to the boundary above the
+ * next section row (or the end of the list). Null when the row is not a task row inside a section,
+ * so there is nothing to restrict. A drop at any other slot is a drop in another section and does nothing.
+ */
+export function taskDropSlotRange(rows: GanttChartRow[], draggedRowIndex: number): {min: number, max: number} | null {
+	const dragged = rows[draggedRowIndex]
+	if (dragged?.kind !== 'task' || dragged.sectionKey === null) {
+		return null
+	}
+
+	let min = 0
+	for (let i = draggedRowIndex - 1; i >= 0; i--) {
+		if (rows[i].kind === 'section') {
+			min = i + 1
+			break
+		}
+	}
+
+	let max = rows.length
+	for (let i = draggedRowIndex + 1; i < rows.length; i++) {
+		if (rows[i].kind === 'section') {
+			max = i
+			break
+		}
+	}
+
+	return {min, max}
+}
+
+/**
  * The visible section keys in their new order after the section row at `draggedRowIndex` was
  * dropped as `reorder` says. Null when that row is not a section row.
  */
