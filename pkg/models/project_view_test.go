@@ -649,3 +649,163 @@ func TestValidateProjectViewFilters(t *testing.T) {
 		assert.ErrorAs(t, err, &ValidationHTTPError{})
 	})
 }
+
+func TestProjectView_GanttConfiguration(t *testing.T) {
+	u := &user.User{ID: 1}
+
+	readView := func(t *testing.T, id, projectID int64) *ProjectView {
+		t.Helper()
+		s := db.NewSession()
+		defer s.Close()
+		view, err := GetProjectViewByIDAndProject(s, id, projectID)
+		require.NoError(t, err)
+		return view
+	}
+
+	t.Run("a view that was never configured reads back null", func(t *testing.T) {
+		db.LoadAndAssertFixtures(t)
+
+		assert.Nil(t, readView(t, 2, 1).GanttConfiguration)
+	})
+
+	t.Run("create a gantt view with a configuration and read it back", func(t *testing.T) {
+		db.LoadAndAssertFixtures(t)
+		s := db.NewSession()
+		defer s.Close()
+
+		want := &ProjectViewGanttConfiguration{
+			GroupBy:           GanttGroupByLabel,
+			RowOrder:          GanttRowOrderManual,
+			SectionOrder:      []int64{4, 0, 2},
+			CollapsedSections: []int64{2},
+			CollapsedTasks:    []int64{1, 3},
+		}
+		view := &ProjectView{
+			ProjectID:          1,
+			Title:              "Grouped gantt",
+			ViewKind:           ProjectViewKindGantt,
+			GanttConfiguration: want,
+		}
+		require.NoError(t, view.Create(s, u))
+		require.NoError(t, s.Commit())
+
+		assert.Equal(t, want, readView(t, view.ID, 1).GanttConfiguration)
+	})
+
+	t.Run("update the configuration and read it back", func(t *testing.T) {
+		db.LoadAndAssertFixtures(t)
+		s := db.NewSession()
+		defer s.Close()
+
+		want := &ProjectViewGanttConfiguration{
+			GroupBy:           GanttGroupByLabel,
+			RowOrder:          GanttRowOrderStartDate,
+			SectionOrder:      []int64{3, 1},
+			CollapsedSections: []int64{},
+			CollapsedTasks:    []int64{5},
+		}
+		view := &ProjectView{ID: 2, ProjectID: 1, Title: "Gantt", ViewKind: ProjectViewKindGantt, GanttConfiguration: want}
+		require.NoError(t, view.Update(s, u))
+		require.NoError(t, s.Commit())
+		assert.Equal(t, want, readView(t, 2, 1).GanttConfiguration)
+
+		// A later save replaces it, including emptying a list.
+		s2 := db.NewSession()
+		defer s2.Close()
+		next := &ProjectViewGanttConfiguration{GroupBy: GanttGroupByNone, RowOrder: GanttRowOrderManual, SectionOrder: []int64{}, CollapsedSections: []int64{3}, CollapsedTasks: []int64{}}
+		view = &ProjectView{ID: 2, ProjectID: 1, Title: "Gantt", ViewKind: ProjectViewKindGantt, GanttConfiguration: next}
+		require.NoError(t, view.Update(s2, u))
+		require.NoError(t, s2.Commit())
+		assert.Equal(t, next, readView(t, 2, 1).GanttConfiguration)
+	})
+
+	t.Run("a title only update with the configuration echoed back keeps it", func(t *testing.T) {
+		db.LoadAndAssertFixtures(t)
+		want := &ProjectViewGanttConfiguration{GroupBy: GanttGroupByLabel, RowOrder: GanttRowOrderManual, SectionOrder: []int64{2, 1}, CollapsedSections: []int64{1}, CollapsedTasks: []int64{4}}
+		s := db.NewSession()
+		defer s.Close()
+		view := &ProjectView{ID: 2, ProjectID: 1, Title: "Gantt", ViewKind: ProjectViewKindGantt, GanttConfiguration: want}
+		require.NoError(t, view.Update(s, u))
+		require.NoError(t, s.Commit())
+
+		s2 := db.NewSession()
+		defer s2.Close()
+		stored := readView(t, 2, 1)
+		stored.Title = "Renamed"
+		require.NoError(t, stored.Update(s2, u))
+		require.NoError(t, s2.Commit())
+
+		renamed := readView(t, 2, 1)
+		assert.Equal(t, "Renamed", renamed.Title)
+		assert.Equal(t, want, renamed.GanttConfiguration)
+	})
+
+	t.Run("an update from a client that omits the field keeps the stored configuration", func(t *testing.T) {
+		db.LoadAndAssertFixtures(t)
+		want := &ProjectViewGanttConfiguration{GroupBy: GanttGroupByLabel, RowOrder: GanttRowOrderStartDate, SectionOrder: []int64{7}, CollapsedSections: []int64{}, CollapsedTasks: []int64{}}
+		s := db.NewSession()
+		defer s.Close()
+		view := &ProjectView{ID: 2, ProjectID: 1, Title: "Gantt", ViewKind: ProjectViewKindGantt, GanttConfiguration: want}
+		require.NoError(t, view.Update(s, u))
+		require.NoError(t, s.Commit())
+
+		s2 := db.NewSession()
+		defer s2.Close()
+		view = &ProjectView{ID: 2, ProjectID: 1, Title: "Renamed by an old client", ViewKind: ProjectViewKindGantt}
+		require.NoError(t, view.Update(s2, u))
+		require.NoError(t, s2.Commit())
+
+		assert.Equal(t, want, readView(t, 2, 1).GanttConfiguration)
+	})
+
+	t.Run("empty values and null lists are stored as the defaults", func(t *testing.T) {
+		db.LoadAndAssertFixtures(t)
+		s := db.NewSession()
+		defer s.Close()
+		view := &ProjectView{ID: 2, ProjectID: 1, Title: "Gantt", ViewKind: ProjectViewKindGantt, GanttConfiguration: &ProjectViewGanttConfiguration{}}
+		require.NoError(t, view.Update(s, u))
+		require.NoError(t, s.Commit())
+
+		assert.Equal(t, &ProjectViewGanttConfiguration{
+			GroupBy:           GanttGroupByNone,
+			RowOrder:          GanttRowOrderStartDate,
+			SectionOrder:      []int64{},
+			CollapsedSections: []int64{},
+			CollapsedTasks:    []int64{},
+		}, readView(t, 2, 1).GanttConfiguration)
+	})
+
+	t.Run("an invalid configuration is rejected and nothing is stored", func(t *testing.T) {
+		db.LoadAndAssertFixtures(t)
+		tooMany := make([]int64, maxGanttConfigurationEntries+1)
+
+		for name, config := range map[string]*ProjectViewGanttConfiguration{
+			"group_by":           {GroupBy: "assignee"},
+			"row_order":          {RowOrder: "random"},
+			"section_order":      {SectionOrder: tooMany},
+			"collapsed_sections": {CollapsedSections: tooMany},
+			"collapsed_tasks":    {CollapsedTasks: tooMany},
+		} {
+			t.Run(name, func(t *testing.T) {
+				s := db.NewSession()
+				defer s.Close()
+				view := &ProjectView{ID: 2, ProjectID: 1, Title: "Gantt", ViewKind: ProjectViewKindGantt, GanttConfiguration: config}
+				assert.ErrorAs(t, view.Update(s, u), &ValidationHTTPError{})
+
+				create := &ProjectView{ProjectID: 1, Title: "Bad", ViewKind: ProjectViewKindGantt, GanttConfiguration: config}
+				assert.ErrorAs(t, create.Create(s, u), &ValidationHTTPError{})
+			})
+		}
+
+		assert.Nil(t, readView(t, 2, 1).GanttConfiguration)
+	})
+
+	t.Run("the limit itself is accepted", func(t *testing.T) {
+		db.LoadAndAssertFixtures(t)
+		s := db.NewSession()
+		defer s.Close()
+		atLimit := make([]int64, maxGanttConfigurationEntries)
+		view := &ProjectView{ID: 2, ProjectID: 1, Title: "Gantt", ViewKind: ProjectViewKindGantt, GanttConfiguration: &ProjectViewGanttConfiguration{SectionOrder: atLimit}}
+		require.NoError(t, view.Update(s, u))
+	})
+}
