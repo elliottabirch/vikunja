@@ -86,10 +86,13 @@ describe('GanttChart.vue', () => {
 		it('starts the timeline after the grip column only when rows can be reordered', () => {
 			const offsets = (reorderable: boolean) => {
 				const wrapper = mountReorderable(reorderable)
-				return [GanttTimelineHeader, GanttVerticalGridLines].map(c => wrapper.findComponent(c).attributes('style') ?? '')
+				return [
+					wrapper.findAll('.gantt-header-corner').length,
+					wrapper.findComponent(GanttVerticalGridLines).attributes('style') ?? '',
+				]
 			}
-			expect(offsets(true)).toEqual(['margin-inline-start: 24px;', 'inset-inline-start: 24px;'])
-			expect(offsets(false)).toEqual(['margin-inline-start: 0px;', 'inset-inline-start: 0px;'])
+			expect(offsets(true)).toEqual([1, 'inset-inline-start: 24px;'])
+			expect(offsets(false)).toEqual([0, 'inset-inline-start: 0px;'])
 		})
 
 		it('shows a grip per row only when rows can be reordered', () => {
