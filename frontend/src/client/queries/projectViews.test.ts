@@ -113,6 +113,27 @@ describe('project view queries', () => {
 		expect(draft.bucket_configuration).toEqual([])
 	})
 
+	it('passes the gantt configuration through every view save unchanged', () => {
+		const ganttConfiguration = {
+			group_by: 'label',
+			row_order: 'manual',
+			section_order: [3, 0, 1],
+			collapsed_sections: [1],
+			collapsed_tasks: [2, 4],
+		}
+		const view = {...views[0], view_kind: 'gantt' as const, gantt_configuration: ganttConfiguration}
+
+		expect(createProjectViewDraft(view).gantt_configuration).toEqual(ganttConfiguration)
+		expect(createProjectViewUpdate({...view, position: 9}).gantt_configuration).toEqual(ganttConfiguration)
+		expect(JSON.parse(JSON.stringify(createProjectViewUpdate(view)))).toMatchObject({gantt_configuration: ganttConfiguration})
+	})
+
+	it('sends no gantt configuration for a view that has none', () => {
+		const serialized = JSON.parse(JSON.stringify(createProjectViewDraft({title: 'Plain'})))
+
+		expect(serialized).not.toHaveProperty('gantt_configuration')
+	})
+
 	it('preserves an unfiltered Kanban view when serializing a reorder update', () => {
 		const update = createProjectViewUpdate({...views[2], position: 15})
 		const serialized = JSON.parse(JSON.stringify(update))
@@ -207,6 +228,25 @@ describe('project view cache reconciliation', () => {
 			.toEqual([1, 4, 2, 3])
 		expect(queryClient.getQueryData<ProjectResponse>(projectKeys.detail(7))?.views).toEqual(embeddedViews())
 		expect(queryClient.getQueryCache().findAll({queryKey: ['project-views']})).toEqual([])
+	})
+
+	it('sends the gantt configuration of a saved view to the update request', async () => {
+		const ganttConfiguration = {
+			group_by: 'label',
+			row_order: 'start_date',
+			section_order: [2, 0],
+			collapsed_sections: [],
+			collapsed_tasks: [8],
+		}
+		const gantt: ProjectView = {id: 5, project_id: 7, title: 'Gantt', view_kind: 'gantt', position: 40, gantt_configuration: ganttConfiguration}
+		sdk.projectViewsUpdate.mockResolvedValue({data: gantt})
+
+		await updateProjectView({projectId: 7, viewId: 5, view: createProjectViewUpdate({...gantt, title: 'Renamed gantt'})})
+
+		expect(sdk.projectViewsUpdate).toHaveBeenCalledWith({
+			path: {project: 7, view: 5},
+			body: expect.objectContaining({title: 'Renamed gantt', gantt_configuration: ganttConfiguration}),
+		})
 	})
 
 	it('replaces an updated view in view and nested project caches', async () => {

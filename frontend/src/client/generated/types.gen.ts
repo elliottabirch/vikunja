@@ -1883,6 +1883,10 @@ export type ProjectView = {
      */
     filter?: TaskCollection;
     /**
+     * Settings of a gantt view (grouping, row order, section order and collapsed state), shared by everyone who can see the project. Null if the view was never configured. Sending null on update keeps the stored configuration.
+     */
+    gantt_configuration?: ProjectViewGanttConfiguration;
+    /**
      * The unique, numeric id of this view. Set by the server.
      */
     readonly id?: number;
@@ -1919,6 +1923,29 @@ export type ProjectViewBucketConfiguration = {
     title?: string;
 };
 
+export type ProjectViewGanttConfiguration = {
+    /**
+     * The label ids of the sections which are collapsed. 0 stands for the section of tasks without a label.
+     */
+    collapsed_sections?: Array<number> | null;
+    /**
+     * The ids of the parent tasks whose subtasks are collapsed.
+     */
+    collapsed_tasks?: Array<number> | null;
+    /**
+     * How the rows of the chart are grouped. One of none or label. An empty value means none.
+     */
+    group_by?: string;
+    /**
+     * How the rows inside a group are ordered. One of start_date or manual. An empty value means start_date.
+     */
+    row_order?: string;
+    /**
+     * The label ids in the order their sections are shown. 0 stands for the section of tasks without a label.
+     */
+    section_order?: Array<number> | null;
+};
+
 export type ProjectViewReadBody = {
     /**
      * A URL to the JSON Schema for this object.
@@ -1948,6 +1975,10 @@ export type ProjectViewReadBody = {
      * The filter query used to match tasks shown in this view. Combine conditions with && or || (not and/or) and group them with parentheses. Operators: =, !=, >, >=, <, <=, like, in, not in. See https://vikunja.io/docs/filters.
      */
     filter?: TaskCollection;
+    /**
+     * Settings of a gantt view (grouping, row order, section order and collapsed state), shared by everyone who can see the project. Null if the view was never configured. Sending null on update keeps the stored configuration.
+     */
+    gantt_configuration?: ProjectViewGanttConfiguration;
     /**
      * The unique, numeric id of this view. Set by the server.
      */
@@ -4931,6 +4962,10 @@ export type ProjectViewWritable = {
      */
     filter?: TaskCollection;
     /**
+     * Settings of a gantt view (grouping, row order, section order and collapsed state), shared by everyone who can see the project. Null if the view was never configured. Sending null on update keeps the stored configuration.
+     */
+    gantt_configuration?: ProjectViewGanttConfiguration;
+    /**
      * The position of this view in the project's list of views. Views are sorted ascending by this value.
      */
     position?: number;
@@ -4965,6 +5000,10 @@ export type ProjectViewReadBodyWritable = {
      * The filter query used to match tasks shown in this view. Combine conditions with && or || (not and/or) and group them with parentheses. Operators: =, !=, >, >=, <, <=, like, in, not in. See https://vikunja.io/docs/filters.
      */
     filter?: TaskCollection;
+    /**
+     * Settings of a gantt view (grouping, row order, section order and collapsed state), shared by everyone who can see the project. Null if the view was never configured. Sending null on update keeps the stored configuration.
+     */
+    gantt_configuration?: ProjectViewGanttConfiguration;
     /**
      * The position of this view in the project's list of views. Views are sorted ascending by this value.
      */
