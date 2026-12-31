@@ -387,3 +387,99 @@ func TestProjectView_PATCHMergePatch(t *testing.T) {
 	assert.Equal(t, "after", after.Title)
 	assert.Equal(t, "table", after.ViewKind, "view_kind must survive the PATCH")
 }
+
+// TestProjectView_GanttConfiguration covers the shared settings of a Gantt
+// view: they round-trip through /api/v2, a title-only PATCH keeps them, bad
+// values are refused, and only a project admin may change them.
+func TestProjectView_GanttConfiguration(t *testing.T) {
+	e, err := setupTestEnv()
+	require.NoError(t, err)
+	token := humaTokenFor(t, &testuser1)
+
+	type ganttConfiguration struct {
+		GroupBy           string  `json:"group_by"`
+		RowOrder          string  `json:"row_order"`
+		SectionOrder      []int64 `json:"section_order"`
+		CollapsedSections []int64 `json:"collapsed_sections"`
+		CollapsedTasks    []int64 `json:"collapsed_tasks"`
+	}
+	type viewWithConfiguration struct {
+		Title              string              `json:"title"`
+		GanttConfiguration *ganttConfiguration `json:"gantt_configuration"`
+	}
+	readView := func(t *testing.T, path string) viewWithConfiguration {
+		t.Helper()
+		rec := humaRequest(t, e, http.MethodGet, path, "", token, "")
+		require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
+		var view viewWithConfiguration
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &view))
+		return view
+	}
+
+	const ganttView = "/api/v2/projects/1/views/2"
+	const configuration = `{"group_by":"label","row_order":"manual","section_order":[3,0,1],"collapsed_sections":[1],"collapsed_tasks":[2,4]}`
+	want := &ganttConfiguration{
+		GroupBy:           "label",
+		RowOrder:          "manual",
+		SectionOrder:      []int64{3, 0, 1},
+		CollapsedSections: []int64{1},
+		CollapsedTasks:    []int64{2, 4},
+	}
+
+	t.Run("a view that was never configured reads null", func(t *testing.T) {
+		assert.Nil(t, readView(t, ganttView).GanttConfiguration)
+	})
+
+	t.Run("update round-trips the configuration", func(t *testing.T) {
+		rec := humaRequest(t, e, http.MethodPut, ganttView,
+			`{"title":"Gantt","view_kind":"gantt","gantt_configuration":`+configuration+`}`, token, "")
+		require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
+
+		assert.Equal(t, want, readView(t, ganttView).GanttConfiguration)
+	})
+
+	t.Run("a title only patch keeps the configuration", func(t *testing.T) {
+		rec := humaRequest(t, e, http.MethodPatch, ganttView, `{"title":"Renamed gantt"}`, token, "application/merge-patch+json")
+		require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
+
+		view := readView(t, ganttView)
+		assert.Equal(t, "Renamed gantt", view.Title)
+		assert.Equal(t, want, view.GanttConfiguration)
+	})
+
+	t.Run("create stores the configuration", func(t *testing.T) {
+		rec := humaRequest(t, e, http.MethodPost, "/api/v2/projects/1/views",
+			`{"title":"Second gantt","view_kind":"gantt","gantt_configuration":`+configuration+`}`, token, "")
+		require.Equal(t, http.StatusCreated, rec.Code, "body: %s", rec.Body.String())
+		var created struct {
+			ID int64 `json:"id"`
+		}
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &created))
+
+		assert.Equal(t, want, readView(t, fmt.Sprintf("/api/v2/projects/1/views/%d", created.ID)).GanttConfiguration)
+	})
+
+	t.Run("an invalid configuration is refused", func(t *testing.T) {
+		rec := humaRequest(t, e, http.MethodPut, ganttView,
+			`{"title":"Gantt","view_kind":"gantt","gantt_configuration":{"group_by":"assignee"}}`, token, "")
+		assert.Equal(t, http.StatusUnprocessableEntity, rec.Code, "body: %s", rec.Body.String())
+
+		assert.Equal(t, want, readView(t, ganttView).GanttConfiguration, "the stored configuration must not change")
+	})
+
+	// A write share (project 10) and a read share (project 9) are below the
+	// admin bar, an admin share (project 11) clears it.
+	t.Run("only a project admin can change it", func(t *testing.T) {
+		body := `{"title":"Gantt","view_kind":"gantt","gantt_configuration":` + configuration + `}`
+
+		rec := humaRequest(t, e, http.MethodPut, "/api/v2/projects/10/views/38", body, token, "")
+		assert.Equal(t, http.StatusForbidden, rec.Code, "write share: %s", rec.Body.String())
+		rec = humaRequest(t, e, http.MethodPut, "/api/v2/projects/9/views/34", body, token, "")
+		assert.Equal(t, http.StatusForbidden, rec.Code, "read share: %s", rec.Body.String())
+		assert.Nil(t, readView(t, "/api/v2/projects/10/views/38").GanttConfiguration)
+
+		rec = humaRequest(t, e, http.MethodPut, "/api/v2/projects/11/views/42", body, token, "")
+		require.Equal(t, http.StatusOK, rec.Code, "admin share: %s", rec.Body.String())
+		assert.Equal(t, want, readView(t, "/api/v2/projects/11/views/42").GanttConfiguration)
+	})
+}

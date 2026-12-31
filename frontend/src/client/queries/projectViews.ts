@@ -13,8 +13,10 @@ import {contextMutationOptions} from './contextMutation'
 import {mapProjectNavigationItem, projectKeys, type ProjectListResult, type ProjectResponse} from './projects'
 import {i18n} from '@/i18n'
 
-export type ProjectViewDraft = Required<Omit<ProjectViewWritable, 'bucket_configuration'>> & {
+// gantt_configuration stays optional: it is null on a view nobody configured, and the server keeps the stored value when a save sends none.
+export type ProjectViewDraft = Required<Omit<ProjectViewWritable, 'bucket_configuration' | 'gantt_configuration'>> & {
 	bucket_configuration: NonNullable<ProjectViewWritable['bucket_configuration']>
+	gantt_configuration?: ProjectViewWritable['gantt_configuration']
 }
 
 export type ProjectViewUpdate = Omit<ProjectViewDraft, 'filter'> & Pick<ProjectViewWritable, 'filter'>
@@ -54,6 +56,7 @@ export function createProjectViewDraft(view: Partial<ProjectViewWritable> = {}):
 		bucket_configuration: view.bucket_configuration ?? [],
 		default_bucket_id: view.default_bucket_id ?? 0,
 		done_bucket_id: view.done_bucket_id ?? 0,
+		gantt_configuration: view.gantt_configuration,
 	}
 }
 

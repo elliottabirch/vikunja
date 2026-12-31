@@ -11,12 +11,21 @@
 		:aria-label="$t('project.gantt.chartLabel')"
 	>
 		<div class="gantt-chart-wrapper">
-			<GanttTimelineHeader
-				:timeline-data="timelineData"
-				:day-width-pixels="dayWidthPixels"
-			/>
+			<div class="gantt-header-row">
+				<!-- Opaque corner over the row grip column, so rows scrolling under the header never show through it -->
+				<div
+					v-if="gripGutter > 0"
+					class="gantt-header-corner"
+					aria-hidden="true"
+				/>
+				<GanttTimelineHeader
+					:timeline-data="timelineData"
+					:day-width-pixels="dayWidthPixels"
+				/>
+			</div>
 
 			<GanttVerticalGridLines
+				:style="{insetInlineStart: `${gripGutter}px`}"
 				:timeline-data="timelineData"
 				:total-width="totalWidth"
 				:height="ganttRows.length * 40"
@@ -40,42 +49,78 @@
 							:style="{
 								top: `${band.startIndex * ROW_HEIGHT}px`,
 								height: `${(band.endIndex - band.startIndex + 1) * ROW_HEIGHT}px`,
-								left: `${band.left}px`,
+								left: `${gripGutter + band.left}px`,
 								width: `${band.width}px`,
 							}"
 						/>
+						<div
+							v-if="rowDrag?.reorder"
+							class="gantt-row-drop-indicator"
+							:style="{top: `${rowDrag.reorder.indicatorRow * ROW_HEIGHT}px`}"
+						/>
 						<div class="gantt-rows">
-							<GanttRow
-								v-for="(rowId, index) in ganttRows"
-								:id="rowId"
-								:key="rowId"
-								:index="index"
+							<template
+								v-for="(row, index) in chartRows"
+								:key="row.id"
 							>
-								<div class="gantt-row-content">
-									<GanttRowBars
-										:bars="ganttBars[index] ?? []"
-										:total-width="totalWidth"
-										:date-from-date="dateFromDate"
-										:date-to-date="dateToDate"
-										:day-width-pixels="dayWidthPixels"
-										:is-dragging="isDragging"
-										:is-resizing="isResizing"
-										:drag-state="dragState"
-										:focused-row="focusedRow ?? null"
-										:focused-cell="focusedCell"
-										:row-id="rowId"
-										:is-parent="ganttBars[index]?.[0]?.meta?.isParent ?? false"
-										:is-collapsed="collapsedTaskIds.has(Number(ganttBars[index]?.[0]?.id))"
-										@barPointerDown="handleBarPointerDown"
-										@startResize="startResize"
-										@updateTask="updateGanttTask"
-										@toggleCollapse="toggleCollapse(Number(ganttBars[index]?.[0]?.id))"
-									/>
-								</div>
-							</GanttRow>
+								<GanttSectionRow
+									v-if="row.kind === 'section'"
+									:id="row.id"
+									:section="row.section"
+									:collapsed="row.collapsed"
+									:task-count="row.taskCount"
+									:show-grip="sectionCount > 1"
+									:dragged="isRowDimmed(index)"
+									@toggle="toggleSection(row.section.key)"
+									@startDrag="startRowDrag(index, $event)"
+								/>
+								<GanttRow
+									v-else
+									:id="row.id"
+									:index="index"
+									:class="{'is-row-dragged': isRowDimmed(index)}"
+								>
+									<div class="gantt-row-inner">
+										<button
+											v-if="reorderable"
+											type="button"
+											class="gantt-row-grip"
+											:class="{'is-alt': index % 2}"
+											:aria-label="$t('project.gantt.reorderRow', {task: row.node.task.title})"
+											:title="row.node.task.title"
+											@pointerdown="startRowDrag(index, $event)"
+										>
+											<Icon icon="grip-lines" />
+										</button>
+										<div class="gantt-row-content">
+											<GanttRowBars
+												:bars="ganttBars[index] ?? []"
+												:total-width="totalWidth"
+												:date-from-date="dateFromDate"
+												:date-to-date="dateToDate"
+												:day-width-pixels="dayWidthPixels"
+												:is-dragging="isDragging"
+												:is-resizing="isResizing"
+												:drag-state="dragState"
+												:focused-row="focusedRow ?? null"
+												:focused-cell="focusedCell"
+												:row-id="row.id"
+												:row-label="row.node.task.title"
+												:is-parent="row.node.isParent"
+												:is-collapsed="collapsedTaskIds.has(row.node.task.id)"
+												@barPointerDown="handleBarPointerDown"
+												@startResize="startResize"
+												@updateTask="updateGanttTask"
+												@toggleCollapse="toggleCollapse(row.node.task.id)"
+											/>
+										</div>
+									</div>
+								</GanttRow>
+							</template>
 						</div>
 						<GanttRelationArrows
 							v-if="relationArrows.length > 0"
+							:style="{insetInlineStart: `${gripGutter}px`}"
 							:arrows="relationArrows"
 							:width="totalWidth"
 							:height="totalHeight"
@@ -98,6 +143,15 @@ import {useDayjsLanguageSync} from '@/i18n/useDayjsLanguageSync'
 import {getHexColor} from '@/helpers/task'
 import {buildGanttTaskTree, type GanttTaskTreeNode} from '@/helpers/ganttTaskTree'
 import {buildRelationArrows, type GanttBarPosition, type GanttArrow} from '@/helpers/ganttRelationArrows'
+import {getRowReorder, type RowReorder} from '@/helpers/ganttRowReorder'
+import {buildGanttRows, sectionOrderAfterDrop, taskDropSlotRange, toReorderRows, type GanttChartRow} from '@/helpers/ganttRows'
+import {
+	applySectionOrder,
+	defaultGanttViewConfiguration,
+	toggleCollapsedSection,
+	toggleCollapsedTask,
+	type GanttViewConfiguration,
+} from '@/helpers/ganttViewConfiguration'
 
 import type {Task as ITask} from '@/client/generated'
 import type {TaskResponse} from '@/client/queries/tasks'
@@ -109,6 +163,7 @@ import type {GanttBarModel, GanttBarDateType} from '@/composables/useGanttBar'
 import GanttChartBody from '@/components/gantt/GanttChartBody.vue'
 import GanttRow from '@/components/gantt/GanttRow.vue'
 import GanttRowBars from '@/components/gantt/GanttRowBars.vue'
+import GanttSectionRow from '@/components/gantt/GanttSectionRow.vue'
 import GanttVerticalGridLines from '@/components/gantt/GanttVerticalGridLines.vue'
 import GanttTimelineHeader from '@/components/gantt/GanttTimelineHeader.vue'
 import GanttRelationArrows from '@/components/gantt/GanttRelationArrows.vue'
@@ -123,13 +178,23 @@ const props = defineProps<{
 	tasks: Map<number, TaskResponse>,
 	defaultTaskStartDate: DateISO
 	defaultTaskEndDate: DateISO
+	reorderable?: boolean
+	// The settings shared by everyone who opens this view. Without it the chart uses the defaults
+	// and keeps what the user toggles for as long as it is mounted.
+	configuration?: GanttViewConfiguration
 }>()
 
 const emit = defineEmits<{
   (e: 'update:task', task: ITaskPartialWithId): void
+  (e: 'update:position', taskId: number, position: number): void
+  (e: 'update:configuration', next: GanttViewConfiguration): void
 }>()
 
 const DAY_WIDTH_PIXELS_MIN = 30
+const ROW_GRIP_WIDTH = 24
+// The grips get their own column; everything positioned on the timeline starts after it.
+const gripGutter = computed(() => props.reorderable ? ROW_GRIP_WIDTH : 0)
+const gripWidth = `${ROW_GRIP_WIDTH}px`
 const dayWidthPixels = ref(0)
 let resizeObserver: ResizeObserver | undefined
 
@@ -178,34 +243,29 @@ const timelineData = computed(() => {
 	return dates
 })
 
+const chartRows = ref<GanttChartRow[]>([])
 const ganttBars = ref<GanttBarModel[][]>([])
+// Ids of the rows (`section-<key>`, `task-<id>`), same index as chartRows and ganttBars.
 const ganttRows = ref<string[]>([])
 const cellsByRow = ref<Record<string, string[]>>({})
 
-// Hierarchy state
-const collapsedTaskIds = ref(new Set<number>())
-const allNodes = ref<GanttTaskTreeNode[]>([])
+// The settings shared by every user of the view. They are stored by the parent, which gets
+// the full next value from `update:configuration`.
+const localConfiguration = ref(defaultGanttViewConfiguration())
+const viewConfiguration = computed(() => props.configuration ?? localConfiguration.value)
 
-const visibleNodes = computed(() => {
-	const result: GanttTaskTreeNode[] = []
-	const hiddenParents = new Set<number>()
-
-	for (const node of allNodes.value) {
-		const parents = node.task.related_tasks.parenttask ?? []
-		const isHidden = parents.some(p =>
-			collapsedTaskIds.value.has(p.id) || hiddenParents.has(p.id),
-		)
-
-		if (isHidden) {
-			hiddenParents.add(node.task.id)
-			continue
-		}
-
-		result.push(node)
+function updateConfiguration(next: GanttViewConfiguration) {
+	if (!props.configuration) {
+		localConfiguration.value = next
 	}
+	emit('update:configuration', next)
+}
 
-	return result
-})
+const collapsedTaskIds = computed(() => new Set(viewConfiguration.value.collapsed_tasks))
+const sectionCount = computed(() => chartRows.value.filter(row => row.kind === 'section').length)
+
+// Every task of the view, whatever is collapsed or filtered: arrows of hidden tasks follow their ancestor.
+const allNodes = ref<GanttTaskTreeNode[]>([])
 
 // Map hidden tasks to their visible ancestor for arrow re-routing
 const hiddenToAncestor = computed(() => {
@@ -235,13 +295,11 @@ const hiddenToAncestor = computed(() => {
 })
 
 function toggleCollapse(taskId: number) {
-	const newSet = new Set(collapsedTaskIds.value)
-	if (newSet.has(taskId)) {
-		newSet.delete(taskId)
-	} else {
-		newSet.add(taskId)
-	}
-	collapsedTaskIds.value = newSet
+	updateConfiguration(toggleCollapsedTask(viewConfiguration.value, taskId))
+}
+
+function toggleSection(sectionKey: number) {
+	updateConfiguration(toggleCollapsedSection(viewConfiguration.value, sectionKey))
 }
 
 function getRoundedDate(value: string | Date | undefined, fallback: Date | string, isStart: boolean) {
@@ -311,14 +369,15 @@ function updateDayWidthPixels() {
 	const node = ganttContainer.value
 	if (!node) return
 
-	const rect = node.getBoundingClientRect()
+	// clientWidth, not the rect: it excludes the vertical scrollbar of the scroll area
+	const width = node.clientWidth
 	const styles = window.getComputedStyle(node)
 
 	const marginLeft = parseFloat(styles.marginLeft) || 0
 	const marginRight = parseFloat(styles.marginRight) || 0
 
 	// max width without overflow
-	const maxWidth = rect.width - marginLeft - marginRight
+	const maxWidth = width - marginLeft - marginRight - gripGutter.value
 
 	const dayCount = Math.ceil(
 		(dateToDate.value.valueOf() - dateFromDate.value.valueOf()) / MILLISECONDS_A_DAY,
@@ -341,19 +400,59 @@ watch(ganttContainer, el => {
 	}
 
 	updateDayWidthPixels()
-	resizeObserver = new ResizeObserver(updateDayWidthPixels)
+	updateHeaderOffset()
+	resizeObserver = new ResizeObserver(() => {
+		updateDayWidthPixels()
+		scheduleHeaderOffsetUpdate()
+	})
 	resizeObserver.observe(el)
 }, {flush: 'post', immediate: true})
 
-onMounted(() => window.addEventListener('resize', updateDayWidthPixels))
+// The date header sticks to the top of the chart container. When the page itself is scrolled so that
+// the top of the container is behind the fixed navbar, the header would go with it: push it down by
+// the part of the container the navbar covers (never further than the container's height allows).
+const NAVBAR_SELECTOR = 'header.navbar'
+let headerOffsetFrame = 0
+
+function updateHeaderOffset() {
+	const container = ganttContainer.value
+	if (!container) return
+
+	const navbarBottom = document.querySelector(NAVBAR_SELECTOR)?.getBoundingClientRect().bottom ?? 0
+	const containerRect = container.getBoundingClientRect()
+	const headerHeight = container.querySelector<HTMLElement>('.gantt-header-row')?.offsetHeight ?? 0
+	const maxOffset = Math.max(containerRect.height - headerHeight, 0)
+	const offset = Math.min(Math.max(navbarBottom - containerRect.top, 0), maxOffset)
+
+	container.style.setProperty('--gantt-header-offset', `${Math.round(offset)}px`)
+}
+
+function scheduleHeaderOffsetUpdate() {
+	if (headerOffsetFrame) return
+	headerOffsetFrame = requestAnimationFrame(() => {
+		headerOffsetFrame = 0
+		updateHeaderOffset()
+	})
+}
+
+onMounted(() => {
+	window.addEventListener('resize', updateDayWidthPixels)
+	// capture: the page may scroll in an element and not in the window
+	window.addEventListener('scroll', scheduleHeaderOffsetUpdate, {passive: true, capture: true})
+	window.addEventListener('resize', scheduleHeaderOffsetUpdate, {passive: true})
+})
 
 onBeforeUnmount(() => {
 	resizeObserver?.disconnect()
 	window.removeEventListener('resize', updateDayWidthPixels)
+	window.removeEventListener('scroll', scheduleHeaderOffsetUpdate, {capture: true})
+	window.removeEventListener('resize', scheduleHeaderOffsetUpdate)
+	cancelAnimationFrame(headerOffsetFrame)
+	headerOffsetFrame = 0
 })
 
 watch(
-	[dateFromDate, dateToDate],
+	[dateFromDate, dateToDate, gripGutter],
 	async () => {
 		await nextTick()
 		updateDayWidthPixels()
@@ -361,27 +460,33 @@ watch(
 	{flush: 'post'},
 )
 
-// Build the task tree when tasks change
+// The task tree of all tasks, for re-routing arrows
 watch(
-	[tasks, filters],
+	[tasks, filters, viewConfiguration],
 	() => {
-		allNodes.value = buildGanttTaskTree(tasks.value)
+		allNodes.value = buildGanttTaskTree(tasks.value, {
+			childOrder: viewConfiguration.value.row_order === 'manual' ? 'position' : 'relation',
+		})
 	},
 	{deep: true, immediate: true},
 )
 
-// Derive bars, rows, and cells from visible nodes
+// Derive rows, bars and cells from the row model
 watch(
-	[visibleNodes, filters],
+	[tasks, filters, viewConfiguration, () => props.defaultTaskStartDate, () => props.defaultTaskEndDate],
 	() => {
-		const bars: GanttBarModel[] = []
-		const rows: string[] = []
-		const cells: Record<string, string[]> = {}
+		const bars = new Map<number, GanttBarModel>()
+		const barOf = (node: GanttTaskTreeNode) => {
+			let bar = bars.get(node.task.id)
+			if (!bar) {
+				bar = transformTaskToGanttBar(node)
+				bars.set(node.task.id, bar)
+			}
+			return bar
+		}
 
-		visibleNodes.value.forEach((node, index) => {
-			const bar = transformTaskToGanttBar(node)
-
-			// Check if task is visible in the current date range
+		// A task has a row when it has a date or "show tasks without dates" is on, and its bar overlaps the date range
+		const isTaskShown = (node: GanttTaskTreeNode) => {
 			const hasAnyDate = Boolean(
 				parseDateOrNull(node.task.start_date)
 				|| parseDateOrNull(node.task.end_date)
@@ -389,26 +494,22 @@ watch(
 				|| node.hasDerivedDates,
 			)
 			if (!filters.value.showTasksWithoutDates && !hasAnyDate) {
-				return
+				return false
 			}
-			if (bar.start > dateToDate.value || bar.end < dateFromDate.value) {
-				return
-			}
+			const bar = barOf(node)
+			return !(bar.start > dateToDate.value || bar.end < dateFromDate.value)
+		}
 
-			bars.push(bar)
+		const rows = buildGanttRows(tasks.value, {configuration: viewConfiguration.value, isTaskShown})
+		const cells: Record<string, string[]> = {}
+		for (const row of rows) {
+			cells[row.id] = timelineData.value.map((_, dayIndex) => `${row.id}-cell-${dayIndex}`)
+		}
 
-			const rowId = `row-${index}`
-			rows.push(rowId)
-
-			const rowCells: string[] = []
-			timelineData.value.forEach((_, dayIndex) => {
-				rowCells.push(`${rowId}-cell-${dayIndex}`)
-			})
-			cells[rowId] = rowCells
-		})
-
-		ganttBars.value = bars.map(bar => [bar])
-		ganttRows.value = rows
+		chartRows.value = rows
+		ganttRows.value = rows.map(row => row.id)
+		// A section row has no bars; it still counts as a row of ROW_HEIGHT everywhere
+		ganttBars.value = rows.map(row => row.kind === 'task' ? [barOf(row.node)] : [])
 		cellsByRow.value = cells
 	},
 	{deep: true, immediate: true},
@@ -519,6 +620,121 @@ const parentGroupBands = computed(() => {
 
 	return bands
 })
+
+const reorderRows = computed(() => toReorderRows(chartRows.value, tasks.value))
+
+const rowDrag = ref<{index: number, reorder: RowReorder | null} | null>(null)
+let stopRowDragListeners: (() => void) | null = null
+
+// A dragged section takes its task rows with it; a dragged task row only dims itself (its subtasks move with it in the drop).
+function isRowDimmed(index: number): boolean {
+	const dragIndex = rowDrag.value?.index
+	if (dragIndex === undefined) return false
+	if (index === dragIndex) return true
+	if (chartRows.value[dragIndex]?.kind !== 'section') return false
+
+	// The rows after the dragged section row, up to the next section row
+	for (let i = dragIndex + 1; i < chartRows.value.length; i++) {
+		if (chartRows.value[i].kind === 'section') return false
+		if (i === index) return true
+	}
+	return false
+}
+
+const AUTO_SCROLL_EDGE_PX = 48
+const AUTO_SCROLL_STEP_PX = 12
+
+function startRowDrag(index: number, event: PointerEvent) {
+	event.preventDefault()
+	const dragged = chartRows.value[index]
+	if (!dragged) return
+
+	stopRowDragListeners?.()
+	const rowsElement = (event.currentTarget as HTMLElement).closest('.gantt-rows') as HTMLElement
+	// The rows can change while dragging (a refetch); follow the dragged row by its id
+	const currentIndex = () => chartRows.value.findIndex(row => row.id === dragged.id)
+
+	let lastPointerY = event.clientY
+	let scrollFrame = 0
+
+	rowDrag.value = {index, reorder: null}
+	setCursor('grabbing')
+
+	const updateDropSlot = () => {
+		const draggedIndex = currentIndex()
+		if (draggedIndex === -1) return
+		const offset = lastPointerY - rowsElement.getBoundingClientRect().top
+		const slot = Math.min(Math.max(Math.round(offset / ROW_HEIGHT), 0), chartRows.value.length)
+		// A task stays in its section: a slot over another section is not a drop target
+		const allowed = taskDropSlotRange(chartRows.value, draggedIndex)
+		const outsideSection = allowed !== null && (slot < allowed.min || slot > allowed.max)
+		rowDrag.value = {
+			index: draggedIndex,
+			reorder: outsideSection ? null : getRowReorder(reorderRows.value, draggedIndex, slot),
+		}
+	}
+
+	// The container scrolls while the pointer is held near its top or bottom edge; the drop slot follows the scrolling
+	const autoScroll = () => {
+		scrollFrame = requestAnimationFrame(autoScroll)
+
+		const container = ganttContainer.value
+		if (!container) return
+		const rect = container.getBoundingClientRect()
+		let step = 0
+		if (lastPointerY < rect.top + AUTO_SCROLL_EDGE_PX) {
+			step = -AUTO_SCROLL_STEP_PX
+		} else if (lastPointerY > rect.bottom - AUTO_SCROLL_EDGE_PX) {
+			step = AUTO_SCROLL_STEP_PX
+		}
+		if (step === 0) return
+
+		const before = container.scrollTop
+		container.scrollTop = before + step
+		if (container.scrollTop !== before) {
+			updateDropSlot()
+		}
+	}
+
+	const handleMove = (e: PointerEvent) => {
+		lastPointerY = e.clientY
+		updateDropSlot()
+	}
+
+	const handleStop = () => {
+		stopRowDragListeners?.()
+		const reorder = rowDrag.value?.reorder
+		const draggedIndex = currentIndex()
+		const row = chartRows.value[draggedIndex]
+		if (reorder && row?.kind === 'task') {
+			emit('update:position', row.node.task.id, reorder.position)
+		} else if (reorder && row?.kind === 'section') {
+			const order = sectionOrderAfterDrop(chartRows.value, draggedIndex, reorder)
+			if (order) {
+				updateConfiguration(applySectionOrder(viewConfiguration.value, order, row.section.key))
+			}
+		}
+		rowDrag.value = null
+	}
+
+	const handleCancel = () => {
+		stopRowDragListeners?.()
+		rowDrag.value = null
+	}
+
+	stopRowDragListeners = () => {
+		document.removeEventListener('pointermove', handleMove)
+		document.removeEventListener('pointerup', handleStop)
+		document.removeEventListener('pointercancel', handleCancel)
+		cancelAnimationFrame(scrollFrame)
+		clearCursor()
+		stopRowDragListeners = null
+	}
+	document.addEventListener('pointermove', handleMove)
+	document.addEventListener('pointerup', handleStop)
+	document.addEventListener('pointercancel', handleCancel)
+	scrollFrame = requestAnimationFrame(autoScroll)
+}
 
 function updateGanttTask(id: string, newStart: Date, newEnd: Date) {
 	const task = tasks.value.get(Number(id))
@@ -785,8 +1001,13 @@ function handleFocusChange(payload: { row: string | null; cell: number | null })
 
 function handleEnterPressed(payload: { row: string; cell: number }) {
 	const rowIndex = ganttRows.value.indexOf(payload.row)
-	if (rowIndex !== -1 && ganttBars.value[rowIndex]?.[0]) {
-		const bar = ganttBars.value[rowIndex][0]
+	const row = chartRows.value[rowIndex]
+	if (row?.kind === 'section') {
+		toggleSection(row.section.key)
+		return
+	}
+	const bar = ganttBars.value[rowIndex]?.[0]
+	if (bar) {
 		openTask(bar)
 	}
 }
@@ -809,14 +1030,41 @@ onUnmounted(() => {
 		document.removeEventListener('pointerup', dragStopHandler)
 		dragStopHandler = null
 	}
+	stopRowDragListeners?.()
 	document.body.style.removeProperty('cursor')
 })
 </script>
 
 <style scoped lang="scss">
+// The chart is its own scroll area in both directions, so the date header (sticky to
+// the top of this box) stays on screen while the rows scroll. max-block-size keeps a
+// short chart short; the 1rem leaves room for the task form's top margin and the page edge.
 .gantt-container {
-	overflow-x: auto;
+	overflow: auto;
 	min-inline-size: 100%;
+	max-block-size: calc(100vh - #{$navbar-height} - 1rem);
+	max-block-size: calc(100dvh - #{$navbar-height} - 1rem);
+}
+
+// Sticks to the top of .gantt-container. Above rows, bars, grips (z-index 5 inside
+// .gantt-rows, which is a stacking context at z-index 2), the drop indicator and the arrows.
+.gantt-header-row {
+	display: flex;
+	position: sticky;
+	inset-block-start: var(--gantt-header-offset, 0);
+	z-index: 10;
+	background: var(--white);
+}
+
+// Same height as the header (stretched by the flex row), same bottom border.
+.gantt-header-corner {
+	position: sticky;
+	inset-inline-start: 0;
+	z-index: 11;
+	flex: none;
+	inline-size: v-bind(gripWidth);
+	background: var(--white);
+	border-block-end: 1px solid var(--grey-200);
 }
 
 .gantt-chart-wrapper {
@@ -843,9 +1091,56 @@ onUnmounted(() => {
 	z-index: 2;
 }
 
+.gantt-row-inner {
+	display: flex;
+	align-items: center;
+}
+
 .gantt-row-content {
 	position: relative;
 	min-block-size: 40px;
 	inline-size: 100%;
+}
+
+// Sticky and opaque so it stays reachable while the timeline scrolls and bars pass underneath;
+// above the bar layer (.gantt-row-bars, z-index 4).
+.gantt-row-grip {
+	position: sticky;
+	inset-inline-start: 0;
+	z-index: 5;
+	display: flex;
+	flex-shrink: 0;
+	align-items: center;
+	justify-content: center;
+	inline-size: v-bind(gripWidth);
+	block-size: 40px;
+	padding: 0;
+	border: 0;
+	background: var(--white);
+	color: var(--grey-400);
+	cursor: grab;
+	touch-action: none;
+
+	// Same tint as .bg-row-alt in GanttRow, over the opaque base.
+	&.is-alt {
+		background: linear-gradient(hsla(var(--grey-100-hsl), .5), hsla(var(--grey-100-hsl), .5)), var(--white);
+	}
+
+	&:hover,
+	&:focus-visible {
+		color: var(--grey-700);
+	}
+}
+
+.is-row-dragged {
+	opacity: .5;
+}
+
+.gantt-row-drop-indicator {
+	position: absolute;
+	inset-inline: 0;
+	z-index: 4;
+	border-block-start: 2px dashed var(--primary);
+	pointer-events: none;
 }
 </style>
