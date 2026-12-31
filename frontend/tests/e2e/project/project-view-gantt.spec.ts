@@ -349,6 +349,8 @@ test.describe('grouping and remembered arrangement', () => {
 	const SHOTS = '/tmp/claude-1000/s/440456719435/scratchpad/09'
 	const VIEW_URL = '/projects/1/2'
 	const VIEW_API = /\/projects\/1\/views\/2$/
+	// The one Gantt setting that is kept on the device (the task name column), not on the view
+	const DEVICE_SETTING_KEY = 'ganttShowTaskNames'
 
 	// Label ids: kitchen 1, outside 2, stairs 3. Task ids, with the label each carries:
 	//   1 kitchen (parent of 2), 2 kitchen (subtask of 1), 3 kitchen, 4 outside, 5 outside, 6 stairs, 7 stairs, 8 no label
@@ -613,7 +615,7 @@ test.describe('grouping and remembered arrangement', () => {
 			await other.goto(VIEW_URL)
 			await expect(other.locator('.gantt-section-row')).toHaveCount(4)
 			expect(await chartRowIds(other)).toEqual(GROUPED_ROWS)
-			expect(await other.evaluate(() => Object.keys(window.localStorage).filter(key => key.toLowerCase().includes('gantt')))).toEqual([])
+			expect(await other.evaluate(deviceKey => Object.keys(window.localStorage).filter(key => key.toLowerCase().includes('gantt') && key !== deviceKey), DEVICE_SETTING_KEY)).toEqual([])
 		} finally {
 			await context.close()
 		}
@@ -911,5 +913,265 @@ test.describe('grouping and remembered arrangement', () => {
 		}
 		await frameChart(page)
 		await page.screenshot({path: `${SHOTS}/12-phone-labels-at-left-edge.png`})
+	})
+})
+
+test.describe('task name column', () => {
+	const SHOTS = '/tmp/claude-1000/s/440456719435/scratchpad/12'
+	const VIEW_URL = '/projects/1/2'
+	const VIEW_API = /\/projects\/1\/views\/2$/
+
+	// Label ids: kitchen 1, outside 2, stairs 3. Task 1 is the parent of task 2.
+	const TASK_TITLES = [
+		'Strip the old cabinets',
+		'Haul off the cabinet doors',
+		'Hang new wall cabinets',
+		'Build the deck frame',
+		'Set the fence posts',
+		'Fit the stair railing',
+		'Cut the stair treads',
+		'Order the dumpster',
+	]
+	const TASK_LABELS = [1, 1, 1, 2, 2, 3, 3, 0]
+	const LABEL_TITLES = ['kitchen', 'outside', 'stairs']
+
+	const baseTime = Date.now()
+	const startOf = (n: number) => new Date(baseTime + n * 60_000).toISOString()
+	const endDate = new Date(new Date(baseTime).setDate(new Date(baseTime).getDate() + 4)).toISOString()
+
+	async function seedBoard(configuration?: Record<string, unknown>) {
+		await ProjectFactory.create(1)
+		await ProjectViewFactory.create(1, {
+			id: 2,
+			project_id: 1,
+			view_kind: 1,
+			...(configuration ? {gantt_configuration: JSON.stringify(configuration)} : {}),
+		})
+		await TaskFactory.create(8, {
+			id: (i: number) => i,
+			index: (i: number) => i,
+			title: (i: number) => TASK_TITLES[i - 1],
+			start_date: (i: number) => startOf(i),
+			end_date: endDate,
+		})
+		await LabelFactory.create(3, {
+			id: (i: number) => i,
+			title: (i: number) => LABEL_TITLES[i - 1],
+			hex_color: (i: number) => ['e8a317', '1973ff', '9c27b0'][i - 1],
+		})
+		const labelled = TASK_LABELS.map((label, index) => ({label, task: index + 1})).filter(entry => entry.label !== 0)
+		await LabelTaskFactory.create(labelled.length, {
+			id: (i: number) => i,
+			task_id: (i: number) => labelled[i - 1].task,
+			label_id: (i: number) => labelled[i - 1].label,
+		})
+		const links = [
+			{task_id: 2, other_task_id: 1, relation_kind: 'parenttask'},
+			{task_id: 1, other_task_id: 2, relation_kind: 'subtask'},
+			{task_id: 3, other_task_id: 4, relation_kind: 'precedes'},
+			{task_id: 4, other_task_id: 3, relation_kind: 'follows'},
+		]
+		await TaskRelationFactory.create(links.length, {
+			id: (i: number) => i,
+			task_id: (i: number) => links[i - 1].task_id,
+			other_task_id: (i: number) => links[i - 1].other_task_id,
+			relation_kind: (i: number) => links[i - 1].relation_kind,
+		})
+		await TaskPositionFactory.create(8, {
+			task_id: (i: number) => i,
+			project_view_id: 2,
+			position: (i: number) => i * 1000,
+		})
+	}
+
+	async function openBoard(page: Page, configuration?: Record<string, unknown>) {
+		await seedBoard(configuration)
+		await page.goto(VIEW_URL)
+		await expect(page.locator('.gantt-rows .gantt-row-bars')).toHaveCount(8)
+		// A loading overlay that is still fading out would take the presses and hit tests
+		await expect(page.locator('.vikunja-loading')).toHaveCount(0)
+	}
+
+	const names = (page: Page) => page.locator('.gantt-rows .gantt-row-name')
+	const namesCheckbox = (page: Page) => page.locator('.gantt-options .fancy-checkbox').filter({hasText: 'Show task names'})
+
+	async function scrollChart(page: Page, top: number, left: number) {
+		await page.locator('.gantt-container').evaluate((el, [t, l]) => {
+			el.scrollTop = t
+			el.scrollLeft = l
+		}, [top, left])
+	}
+
+	async function frameChart(page: Page) {
+		await page.evaluate(() => {
+			const box = document.querySelector('.gantt-container')!.getBoundingClientRect()
+			window.scrollBy(0, box.top - 64)
+		})
+	}
+
+	test('is on by default and shows each task title in row order, with and without grouping', async ({authenticatedPage: page}) => {
+		await page.setViewportSize({width: 1440, height: 900})
+		await openBoard(page)
+
+		await expect(namesCheckbox(page)).toBeVisible()
+		await expect(names(page)).toHaveCount(8)
+		expect(await names(page).allTextContents()).toEqual(TASK_TITLES.map(title => title))
+		await expect(page.locator('.gantt-header-corner')).toContainText('Task')
+		await frameChart(page)
+		await page.screenshot({path: `${SHOTS}/01-desktop-ungrouped.png`})
+
+		// Each name sits on the same line as its bar
+		for (let id = 1; id <= 8; id++) {
+			const name = await page.locator(`.gantt-row-name[data-task-id="${id}"]`).boundingBox()
+			const bars = await page.locator(`.gantt-row-bars[data-row-id="task-${id}"]`).boundingBox()
+			expect(name, `name of task ${id}`).not.toBeNull()
+			expect(Math.abs((name!.y + name!.height / 2) - (bars!.y + bars!.height / 2)), `row of task ${id}`).toBeLessThanOrEqual(1)
+		}
+
+		await page.locator('#groupBy').selectOption('label')
+		await expect(page.locator('.gantt-section-row')).toHaveCount(4)
+		await expect(names(page)).toHaveCount(8)
+		expect(await names(page).allTextContents()).toEqual(TASK_TITLES)
+		// The section rows have no name cell
+		await expect(page.locator('.gantt-section-row .gantt-row-name')).toHaveCount(0)
+		await frameChart(page)
+		await page.screenshot({path: `${SHOTS}/02-desktop-grouped.png`})
+
+		// A subtask is indented under its parent
+		const parent = await page.locator('.gantt-row-name[data-task-id="1"]').evaluate(el => parseFloat(getComputedStyle(el).paddingInlineStart))
+		const child = await page.locator('.gantt-row-name[data-task-id="2"]').evaluate(el => parseFloat(getComputedStyle(el).paddingInlineStart))
+		expect(child - parent).toBe(12)
+	})
+
+	test('stays at the left edge and readable when the chart is scrolled sideways', async ({authenticatedPage: page}) => {
+		await page.setViewportSize({width: 1440, height: 900})
+		await openBoard(page, {group_by: 'label'})
+		await expect(names(page)).toHaveCount(8)
+
+		await scrollChart(page, 0, 600)
+		const container = page.locator('.gantt-container')
+		expect(await container.evaluate(el => el.scrollLeft)).toBeGreaterThan(300)
+		const containerBox = await container.boundingBox()
+		expect(containerBox).not.toBeNull()
+
+		for (let id = 1; id <= 8; id++) {
+			const cell = page.locator(`.gantt-row-name[data-task-id="${id}"]`)
+			const box = await cell.boundingBox()
+			expect(box, `name of task ${id}`).not.toBeNull()
+			// the lead block, not the text, is what is pinned; the name starts after the (absent) grip
+			expect(Math.abs(box!.x - containerBox!.x), `name ${id} left edge`).toBeLessThanOrEqual(1)
+			// not covered by a bar, an arrow or a grid line
+			const hit = await cell.evaluate(el => {
+				const rect = el.getBoundingClientRect()
+				const top = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)
+				return top === el || el.contains(top) ? 'name' : `${top?.tagName}.${top?.className}`
+			})
+			expect(hit, `what is over name ${id}`).toBe('name')
+		}
+		// Section labels are still at the left edge and not narrower than before
+		await expect(page.locator('.gantt-section-row[data-section-key="1"] .gantt-section-title')).toBeVisible()
+		await frameChart(page)
+		await page.screenshot({path: `${SHOTS}/03-scrolled-sideways.png`})
+	})
+
+	test('opens the task when its name is clicked', async ({authenticatedPage: page}) => {
+		await openBoard(page)
+
+		await page.locator('.gantt-row-name[data-task-id="4"]').click()
+
+		await expect(page).toHaveURL(/\/tasks\/4/)
+		await expect(page.locator('.task-view')).toContainText(TASK_TITLES[3])
+	})
+
+	test('can be switched off, writes nothing to the view, and is remembered on this device', async ({authenticatedPage: page}) => {
+		const viewWrites: string[] = []
+		page.on('request', request => {
+			if (VIEW_API.test(request.url()) && request.method() !== 'GET') {
+				viewWrites.push(`${request.method()} ${request.url()}`)
+			}
+		})
+		await openBoard(page)
+		await expect(names(page)).toHaveCount(8)
+		const gridBefore = await page.locator('.gantt-grid-lines').boundingBox()
+
+		await namesCheckbox(page).click()
+		await expect(names(page)).toHaveCount(0)
+		await expect(page.locator('.gantt-header-corner')).toHaveCount(0)
+		const gridOff = await page.locator('.gantt-grid-lines').boundingBox()
+		expect(gridBefore!.x).toBeGreaterThan(gridOff!.x + 90)
+
+		await page.reload()
+		await expect(page.locator('.gantt-rows .gantt-row-bars')).toHaveCount(8)
+		await expect(names(page)).toHaveCount(0)
+
+		await namesCheckbox(page).click()
+		await expect(names(page)).toHaveCount(8)
+		await page.reload()
+		await expect(names(page)).toHaveCount(8)
+
+		expect(viewWrites).toEqual([])
+	})
+
+	test('on a phone the column is between 96 px and 30% of the chart and the timeline keeps at least 5 days', async ({authenticatedPage: page}) => {
+		await page.setViewportSize({width: 390, height: 844})
+		await openBoard(page)
+		await expect(names(page)).toHaveCount(8)
+
+		const container = page.locator('.gantt-container')
+		const containerBox = await container.boundingBox()
+		const lead = await page.locator('.gantt-row-lead').first().boundingBox()
+		expect(containerBox).not.toBeNull()
+		expect(lead).not.toBeNull()
+		expect(lead!.width).toBeGreaterThanOrEqual(96)
+		expect(lead!.width).toBeLessThanOrEqual(containerBox!.width * 0.3 + 1)
+
+		const visibleDays = await page.locator('.gantt-timeline-days .timeunit').evaluateAll((cells, bounds) => cells.filter(cell => {
+			const rect = cell.getBoundingClientRect()
+			return rect.left >= bounds.left - 1 && rect.right <= bounds.right + 1
+		}).length, {left: lead!.x + lead!.width, right: containerBox!.x + containerBox!.width})
+		expect(visibleDays).toBeGreaterThanOrEqual(5)
+
+		await frameChart(page)
+		await page.screenshot({path: `${SHOTS}/05-phone.png`})
+	})
+
+	test('shows grip and name together in manual order, and a drag by the grip still reorders', async ({authenticatedPage: page}) => {
+		await page.setViewportSize({width: 1440, height: 900})
+		await openBoard(page, {row_order: 'manual'})
+		await expect(page.locator('.gantt-rows .gantt-row-grip')).toHaveCount(8)
+		await expect(names(page)).toHaveCount(8)
+		await expect(page.locator('.gantt-row-lead').first().locator('.gantt-row-grip')).toHaveCount(1)
+		await expect(page.locator('.gantt-row-lead').first().locator('.gantt-row-name')).toHaveCount(1)
+		const grip = await page.locator('.gantt-row-grip').first().boundingBox()
+		const name = await names(page).first().boundingBox()
+		expect(name!.x).toBeGreaterThanOrEqual(grip!.x + grip!.width - 1)
+
+		let positionRequests = 0
+		page.on('request', request => {
+			if (/\/tasks\/\d+\/position$/.test(request.url()) && request.method() === 'PUT') {
+				positionRequests++
+			}
+		})
+
+		await frameChart(page)
+		await page.screenshot({path: `${SHOTS}/06-manual-order.png`})
+
+		// Task 8 goes to the top
+		const rowOf = (id: number) => page.locator(`.gantt-rows [role="row"]:has([data-row-id="task-${id}"])`)
+		const gripBox = await rowOf(8).locator('.gantt-row-grip').boundingBox()
+		const targetBox = await rowOf(1).boundingBox()
+		const x = gripBox!.x + gripBox!.width / 2
+		const y = gripBox!.y + gripBox!.height / 2
+		await expect(page.locator('.vikunja-loading')).toHaveCount(0)
+		const positionResponse = page.waitForResponse(response => /\/tasks\/8\/position$/.test(response.url()))
+		await page.mouse.move(x, y)
+		await page.mouse.down()
+		await page.mouse.move(x, (y + targetBox!.y) / 2, {steps: 6})
+		await page.mouse.move(x, targetBox!.y + 2, {steps: 6})
+		await page.mouse.up()
+		await positionResponse
+
+		await expect.poll(() => names(page).allTextContents()).toEqual([TASK_TITLES[7], ...TASK_TITLES.slice(0, 7)])
+		expect(positionRequests).toBe(1)
 	})
 })

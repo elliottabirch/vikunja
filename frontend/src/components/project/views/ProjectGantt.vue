@@ -60,12 +60,20 @@
 							</template>
 						</FormField>
 					</div>
-					<FancyCheckbox
-						v-model="filters.showTasksWithoutDates"
-						is-block
-					>
-						{{ $t('task.show.noDates') }}
-					</FancyCheckbox>
+					<div class="gantt-checkboxes">
+						<FancyCheckbox
+							v-model="filters.showTasksWithoutDates"
+							is-block
+						>
+							{{ $t('task.show.noDates') }}
+						</FancyCheckbox>
+						<FancyCheckbox
+							v-model="showTaskNames"
+							is-block
+						>
+							{{ $t('project.gantt.showTaskNames') }}
+						</FancyCheckbox>
+					</div>
 				</div>
 				<p
 					v-if="!canSave"
@@ -90,6 +98,7 @@
 						:default-task-start-date="defaultTaskStartDate"
 						:default-task-end-date="defaultTaskEndDate"
 						:reorderable="canWrite && configuration.row_order === 'manual'"
+						:show-task-names="showTaskNames"
 						@update:task="updateTask"
 						@update:position="updatePosition"
 						@update:configuration="next => update(() => next)"
@@ -106,6 +115,7 @@
 
 <script setup lang="ts">
 import {computed, toRefs} from 'vue'
+import {useStorage} from '@vueuse/core'
 import {useI18n} from 'vue-i18n'
 import type {RouteLocationNormalized} from 'vue-router'
 
@@ -158,6 +168,9 @@ const {
 	addTask,
 	updateTask,
 } = useGanttFilters(route, projectId, viewId, () => configuration.value.row_order)
+
+// A device setting, not part of the view's shared configuration: a phone and a desktop want different answers.
+const showTaskNames = useStorage('ganttShowTaskNames', true)
 
 const {t} = useI18n({useScope: 'global'})
 const orderOptions = computed(() => [
@@ -254,6 +267,11 @@ const dateRange = computed({
 		margin-block-start: .5rem;
 		padding-inline-end: 0;
 	}
+}
+
+// The two checkboxes stack; the block margin of each keeps them apart.
+.gantt-checkboxes {
+	flex: none;
 }
 
 .gantt-settings-hint {

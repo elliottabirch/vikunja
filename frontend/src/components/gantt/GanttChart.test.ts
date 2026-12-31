@@ -11,6 +11,7 @@ import en from '@/i18n/lang/en.json'
 import {i18n as globalI18n} from '@/i18n'
 import {normalizeTask, type TaskResponse} from '@/client/queries/tasks'
 import type {Label, Task as ITask} from '@/client/generated'
+import {nameColumnWidth} from '@/helpers/ganttNameColumn'
 import {defaultGanttViewConfiguration, type GanttViewConfiguration} from '@/helpers/ganttViewConfiguration'
 import type {GanttFilters} from '@/views/project/helpers/useGanttFilters'
 
@@ -377,6 +378,139 @@ describe('GanttChart.vue', () => {
 			vi.advanceTimersToNextFrame()
 			vi.advanceTimersToNextFrame()
 			expect(scrollTop).toBe(12)
+		})
+	})
+
+	describe('task name column', () => {
+		function nameTask(id: number, overrides: Partial<ITask> = {}): TaskResponse {
+			return normalizeTask({
+				id,
+				title: `Task ${id}`,
+				start_date: '2026-08-10T00:00:00.000Z',
+				end_date: '2026-08-20T00:00:00.000Z',
+				position: id * 100,
+				related_tasks: {},
+				...overrides,
+			})
+		}
+
+		// 1 is the parent of 2; 3 is done
+		function nameBoard(): Map<number, TaskResponse> {
+			const parent = nameTask(1)
+			const child = nameTask(2)
+			parent.related_tasks.subtask = [child]
+			child.related_tasks.parenttask = [parent]
+			return new Map([[1, parent], [2, child], [3, nameTask(3, {done: true})]])
+		}
+
+		function mountNames(props: {showTaskNames?: boolean, reorderable?: boolean, configuration?: GanttViewConfiguration}) {
+			return mount(GanttChart, {
+				shallow: true,
+				props: {
+					isLoading: false,
+					filters: FILTERS,
+					tasks: nameBoard(),
+					defaultTaskStartDate: FILTERS.dateFrom,
+					defaultTaskEndDate: FILTERS.dateTo,
+					...props,
+				},
+				global: {
+					plugins: [i18n, router],
+					stubs: {
+						GanttChartBody: false,
+						GanttChartPrimitive: false,
+						GanttRow: false,
+						GanttRowPrimitive: false,
+						GanttSectionRow: false,
+					},
+				},
+			})
+		}
+
+		const gridOffset = (wrapper: ReturnType<typeof mountNames>) =>
+			wrapper.findComponent(GanttVerticalGridLines).attributes('style')
+
+		it('shows one name per task row, with the title, and none without the prop', () => {
+			const wrapper = mountNames({showTaskNames: true})
+			const names = wrapper.findAll('.gantt-row-name')
+			expect(names.map(name => name.text())).toEqual(['Task 1', 'Task 2', 'Task 3'])
+			expect(names.map(name => name.attributes('data-task-id'))).toEqual(['1', '2', '3'])
+			expect(names[0].attributes('title')).toBe('Task 1')
+
+			expect(mountNames({}).findAll('.gantt-row-name')).toHaveLength(0)
+			expect(mountNames({showTaskNames: false}).findAll('.gantt-row-name')).toHaveLength(0)
+		})
+
+		it('indents subtasks and marks a done task', () => {
+			const names = mountNames({showTaskNames: true}).findAll('.gantt-row-name')
+			expect(names[0].attributes('style')).toContain('padding-inline-start: 8px')
+			expect(names[1].attributes('style')).toContain('padding-inline-start: 20px')
+			expect(names.map(name => name.classes('is-done'))).toEqual([false, false, true])
+		})
+
+		it('gives section rows no name cell', () => {
+			const label: Label = {id: 1, title: 'Kitchen', hex_color: 'ff0000'}
+			const tasks = new Map([[1, nameTask(1, {labels: [label]})], [2, nameTask(2, {labels: []})]])
+			const wrapper = mount(GanttChart, {
+				shallow: true,
+				props: {
+					isLoading: false,
+					filters: FILTERS,
+					configuration: {...defaultGanttViewConfiguration(), group_by: 'label'},
+					tasks,
+					defaultTaskStartDate: FILTERS.dateFrom,
+					defaultTaskEndDate: FILTERS.dateTo,
+					showTaskNames: true,
+				},
+				global: {
+					plugins: [i18n, router],
+					stubs: {
+						GanttChartBody: false,
+						GanttChartPrimitive: false,
+						GanttRow: false,
+						GanttRowPrimitive: false,
+						GanttSectionRow: false,
+					},
+				},
+			})
+			expect(wrapper.findAll('.gantt-section-row')).toHaveLength(2)
+			expect(wrapper.findAll('.gantt-row-name')).toHaveLength(2)
+			expect(wrapper.find('.gantt-section-row .gantt-row-name').exists()).toBe(false)
+		})
+
+		it('starts the timeline after the name column, plus the grip column when rows can be reordered', () => {
+			// jsdom has no layout: the container is 0 px wide, so the name column has its minimum
+			const nameWidth = nameColumnWidth(0)
+			expect(gridOffset(mountNames({showTaskNames: true, reorderable: true}))).toBe(`inset-inline-start: ${nameWidth + 24}px;`)
+			expect(gridOffset(mountNames({showTaskNames: true}))).toBe(`inset-inline-start: ${nameWidth}px;`)
+			expect(gridOffset(mountNames({reorderable: true}))).toBe('inset-inline-start: 24px;')
+			expect(gridOffset(mountNames({}))).toBe('inset-inline-start: 0px;')
+		})
+
+		it('keeps the grip next to the name and the column heading in the header corner', () => {
+			const wrapper = mountNames({showTaskNames: true, reorderable: true, configuration: {...defaultGanttViewConfiguration(), row_order: 'manual'}})
+			const lead = wrapper.find('.gantt-row-lead')
+			expect(lead.find('.gantt-row-grip').exists()).toBe(true)
+			expect(lead.find('.gantt-row-name').exists()).toBe(true)
+			// the grip has its label, and no tooltip: the name sits next to it
+			expect(wrapper.find('.gantt-row-grip').attributes('title')).toBeUndefined()
+			expect(wrapper.find('.gantt-row-grip').attributes('aria-label')).toBe('Drag to reorder task Task 1')
+
+			const corner = wrapper.find('.gantt-header-corner')
+			expect(corner.text()).toBe('Task')
+			expect(corner.attributes('aria-hidden')).toBeUndefined()
+			expect(mountNames({reorderable: true}).find('.gantt-header-corner').attributes('aria-hidden')).toBe('true')
+		})
+
+		it('opens the task when its name is clicked', async () => {
+			const push = vi.spyOn(router, 'push').mockResolvedValue(undefined)
+			const wrapper = mountNames({showTaskNames: true})
+
+			await wrapper.findAll('.gantt-row-name')[1].trigger('click')
+
+			expect(push).toHaveBeenCalledTimes(1)
+			expect(push.mock.calls[0][0]).toMatchObject({name: 'task.detail', params: {id: '2'}})
+			push.mockRestore()
 		})
 	})
 

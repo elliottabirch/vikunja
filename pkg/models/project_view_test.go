@@ -790,7 +790,7 @@ func TestProjectView_GanttConfiguration(t *testing.T) {
 				s := db.NewSession()
 				defer s.Close()
 				view := &ProjectView{ID: 2, ProjectID: 1, Title: "Gantt", ViewKind: ProjectViewKindGantt, GanttConfiguration: config}
-				assert.ErrorAs(t, view.Update(s, u), &ValidationHTTPError{})
+				require.ErrorAs(t, view.Update(s, u), &ValidationHTTPError{})
 
 				create := &ProjectView{ProjectID: 1, Title: "Bad", ViewKind: ProjectViewKindGantt, GanttConfiguration: config}
 				assert.ErrorAs(t, create.Create(s, u), &ValidationHTTPError{})
