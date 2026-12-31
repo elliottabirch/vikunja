@@ -34,18 +34,32 @@
 							</XButton>
 						</div>
 					</div>
-					<FormField
-						id="order"
-						:label="$t('project.gantt.order')"
-					>
-						<template #default="{ id }">
-							<FormSelect
-								:id="id"
-								v-model="filters.order"
-								:options="orderOptions"
-							/>
-						</template>
-					</FormField>
+					<div class="gantt-view-settings">
+						<FormField
+							id="order"
+							:label="$t('project.gantt.order')"
+						>
+							<template #default="{ id }">
+								<FormSelect
+									:id="id"
+									v-model="rowOrder"
+									:options="orderOptions"
+								/>
+							</template>
+						</FormField>
+						<FormField
+							id="groupBy"
+							:label="$t('project.gantt.groupBy')"
+						>
+							<template #default="{ id }">
+								<FormSelect
+									:id="id"
+									v-model="groupBy"
+									:options="groupByOptions"
+								/>
+							</template>
+						</FormField>
+					</div>
 					<FancyCheckbox
 						v-model="filters.showTasksWithoutDates"
 						is-block
@@ -53,6 +67,13 @@
 						{{ $t('task.show.noDates') }}
 					</FancyCheckbox>
 				</div>
+				<p
+					v-if="!canSave"
+					id="gantt-settings-not-saved"
+					class="gantt-settings-hint"
+				>
+					{{ $t('project.gantt.settingsNotSaved') }}
+				</p>
 			</Card>
 
 			<div class="gantt-chart-container">
@@ -63,13 +84,15 @@
 				>
 					<GanttChart
 						:filters="filters"
+						:configuration="configuration"
 						:tasks="tasks"
 						:is-loading="isLoading"
 						:default-task-start-date="defaultTaskStartDate"
 						:default-task-end-date="defaultTaskEndDate"
-						:reorderable="canWrite && filters.order === 'manual'"
+						:reorderable="canWrite && configuration.row_order === 'manual'"
 						@update:task="updateTask"
 						@update:position="updatePosition"
+						@update:configuration="next => update(() => next)"
 					/>
 					<TaskForm
 						v-if="canWrite"
@@ -97,6 +120,13 @@ import FormSelect from '@/components/input/FormSelect.vue'
 
 import GanttChart from '@/components/gantt/GanttChart.vue'
 import {useGanttFilters} from '../../../views/project/helpers/useGanttFilters'
+import {useGanttViewConfiguration} from '@/composables/useGanttViewConfiguration'
+import {
+	setGroupBy,
+	setRowOrder,
+	type GanttGroupBy,
+	type GanttRowOrder,
+} from '@/helpers/ganttViewConfiguration'
 import {PERMISSIONS} from '@/constants/permissions'
 import {useUpdateTaskPositionMutation} from '@/client/queries/taskMutations'
 
@@ -118,6 +148,7 @@ const canWrite = computed(() =>
 )
 
 const {route, projectId, viewId} = toRefs(props)
+const {configuration, canSave, update} = useGanttViewConfiguration(projectId, viewId)
 const {
 	filters,
 	hasDefaultFilters,
@@ -126,13 +157,31 @@ const {
 	isLoading,
 	addTask,
 	updateTask,
-} = useGanttFilters(route, projectId, viewId)
+} = useGanttFilters(route, projectId, viewId, () => configuration.value.row_order)
 
 const {t} = useI18n({useScope: 'global'})
 const orderOptions = computed(() => [
-	{value: 'startDate', label: t('project.gantt.orderStartDate')},
+	{value: 'start_date', label: t('project.gantt.orderStartDate')},
 	{value: 'manual', label: t('project.gantt.orderManual')},
 ])
+const groupByOptions = computed(() => [
+	{value: 'none', label: t('project.gantt.groupByNone')},
+	{value: 'label', label: t('project.gantt.groupByLabel')},
+])
+
+const rowOrder = computed({
+	get: () => configuration.value.row_order,
+	set(value: string | number) {
+		update(c => setRowOrder(c, value as GanttRowOrder))
+	},
+})
+
+const groupBy = computed({
+	get: () => configuration.value.group_by,
+	set(value: string | number) {
+		update(c => setGroupBy(c, value as GanttGroupBy))
+	},
+})
 
 const positionMutation = useUpdateTaskPositionMutation()
 
@@ -188,6 +237,29 @@ const dateRange = computed({
 	@media screen and (max-width: $tablet) {
 		flex-direction: column;
 	}
+}
+
+// The two selects sit side by side and take the space of one field.
+.gantt-view-settings {
+	display: flex;
+	inline-size: 33%;
+	padding-inline-end: .5rem;
+
+	.field {
+		inline-size: 50%;
+	}
+
+	@media screen and (max-width: $tablet) {
+		inline-size: 100%;
+		margin-block-start: .5rem;
+		padding-inline-end: 0;
+	}
+}
+
+.gantt-settings-hint {
+	margin: 0;
+	font-size: .8rem;
+	color: var(--grey-500);
 }
 
 :global(.link-share-view:not(.has-background)) .gantt-options {
