@@ -154,6 +154,86 @@ type ProjectViewBucketConfiguration struct {
 	Filter *TaskCollection `json:"filter" doc:"The filter query that decides which tasks land in this bucket. Combine conditions with && or || (not and/or) and group them with parentheses. Operators: =, !=, >, >=, <, <=, like, in, not in. See https://vikunja.io/docs/filters."`
 }
 
+const (
+	GanttGroupByNone  = "none"
+	GanttGroupByLabel = "label"
+
+	GanttRowOrderStartDate = "start_date"
+	GanttRowOrderManual    = "manual"
+
+	// Each entry is a small integer id, so this is far above anything a real
+	// project needs while keeping a view row from growing without bound.
+	maxGanttConfigurationEntries = 1000
+)
+
+// ProjectViewGanttConfiguration holds the settings of a Gantt view which are
+// shared by everyone who can see the project. It is only used by the frontend
+// of Gantt views, the server stores and validates it but does not act on it.
+type ProjectViewGanttConfiguration struct {
+	GroupBy           string  `json:"group_by" doc:"How the rows of the chart are grouped. One of none or label. An empty value means none."`
+	RowOrder          string  `json:"row_order" doc:"How the rows inside a group are ordered. One of start_date or manual. An empty value means start_date."`
+	SectionOrder      []int64 `json:"section_order" doc:"The label ids in the order their sections are shown. 0 stands for the section of tasks without a label."`
+	CollapsedSections []int64 `json:"collapsed_sections" doc:"The label ids of the sections which are collapsed. 0 stands for the section of tasks without a label."`
+	CollapsedTasks    []int64 `json:"collapsed_tasks" doc:"The ids of the parent tasks whose subtasks are collapsed."`
+}
+
+func validateGanttConfiguration(c *ProjectViewGanttConfiguration) error {
+	if c == nil {
+		return nil
+	}
+
+	switch c.GroupBy {
+	case "", GanttGroupByNone, GanttGroupByLabel:
+	default:
+		return InvalidFieldErrorWithMessage([]string{"gantt_configuration.group_by"}, "The group_by of a gantt configuration must be empty, none or label.")
+	}
+
+	switch c.RowOrder {
+	case "", GanttRowOrderStartDate, GanttRowOrderManual:
+	default:
+		return InvalidFieldErrorWithMessage([]string{"gantt_configuration.row_order"}, "The row_order of a gantt configuration must be empty, start_date or manual.")
+	}
+
+	lists := []struct {
+		field string
+		ids   []int64
+	}{
+		{"gantt_configuration.section_order", c.SectionOrder},
+		{"gantt_configuration.collapsed_sections", c.CollapsedSections},
+		{"gantt_configuration.collapsed_tasks", c.CollapsedTasks},
+	}
+	for _, list := range lists {
+		if len(list.ids) > maxGanttConfigurationEntries {
+			return InvalidFieldErrorWithMessage([]string{list.field}, fmt.Sprintf("A gantt configuration can hold at most %d entries per list.", maxGanttConfigurationEntries))
+		}
+	}
+
+	return nil
+}
+
+// Stored lists are never null, so clients can iterate them without a guard.
+func normalizeGanttConfiguration(c *ProjectViewGanttConfiguration) {
+	if c == nil {
+		return
+	}
+
+	if c.GroupBy == "" {
+		c.GroupBy = GanttGroupByNone
+	}
+	if c.RowOrder == "" {
+		c.RowOrder = GanttRowOrderStartDate
+	}
+	if c.SectionOrder == nil {
+		c.SectionOrder = []int64{}
+	}
+	if c.CollapsedSections == nil {
+		c.CollapsedSections = []int64{}
+	}
+	if c.CollapsedTasks == nil {
+		c.CollapsedTasks = []int64{}
+	}
+}
+
 type ProjectView struct {
 	// The unique numeric id of this view
 	ID int64 `xorm:"autoincr not null unique pk" json:"id" param:"view" readOnly:"true" doc:"The unique, numeric id of this view. Set by the server."`
@@ -177,6 +257,9 @@ type ProjectView struct {
 	DefaultBucketID int64 `xorm:"bigint INDEX null" json:"default_bucket_id" doc:"The id of the bucket new tasks without a bucket are added to. Defaults to the leftmost bucket."`
 	// If tasks are moved to the done bucket, they are marked as done. If they are marked as done individually, they are moved into the done bucket.
 	DoneBucketID int64 `xorm:"bigint INDEX null" json:"done_bucket_id" doc:"The id of the done bucket. Tasks moved here are marked done, and tasks marked done are moved here."`
+
+	// Settings of a gantt view which are shared by everyone who can see the project. Null on a view which was never configured.
+	GanttConfiguration *ProjectViewGanttConfiguration `xorm:"json null" json:"gantt_configuration" doc:"Settings of a gantt view (grouping, row order, section order and collapsed state), shared by everyone who can see the project. Null if the view was never configured. Sending null on update keeps the stored configuration."`
 
 	// A timestamp when this view was updated. You cannot change this value.
 	Updated time.Time `xorm:"updated not null" json:"updated" readOnly:"true" doc:"A timestamp when this view was last updated. You cannot change this value."`
@@ -322,6 +405,11 @@ func validateProjectViewFilters(p *ProjectView) (err error) {
 		return InvalidFieldErrorWithMessage([]string{"bucket_configuration"}, fmt.Sprintf("A view can have at most %d bucket configurations.", maxBucketConfigurations))
 	}
 
+	err = validateGanttConfiguration(p.GanttConfiguration)
+	if err != nil {
+		return
+	}
+
 	if p.Filter != nil && p.Filter.Filter != "" {
 		_, err = getTaskFiltersFromFilterString(p.Filter.Filter, p.Filter.FilterTimezone)
 		if err != nil {
@@ -427,6 +515,7 @@ func createProjectView(s *xorm.Session, p *ProjectView, a web.Auth, createBacklo
 	if err != nil {
 		return
 	}
+	normalizeGanttConfiguration(p.GanttConfiguration)
 
 	p.ID = 0
 	// No bucket can belong to a view which does not exist yet.
@@ -665,6 +754,13 @@ func (pv *ProjectView) Update(s *xorm.Session, a web.Auth) (err error) {
 		return
 	}
 
+	// A client which does not know the field (an older frontend, a script)
+	// sends none, which must not wipe what everyone else configured.
+	if pv.GanttConfiguration == nil {
+		pv.GanttConfiguration = oldView.GanttConfiguration
+	}
+	normalizeGanttConfiguration(pv.GanttConfiguration)
+
 	err = resolveBucketIDs(s, pv, oldView)
 	if err != nil {
 		return
@@ -677,6 +773,7 @@ func (pv *ProjectView) Update(s *xorm.Session, a web.Auth) (err error) {
 		"position",
 		"bucket_configuration_mode",
 		"bucket_configuration",
+		"gantt_configuration",
 	}
 	// A view without buckets has no business writing bucket ids - keeping the
 	// stored ones is what lets healBucketIDs restore them on the way back.
