@@ -84,6 +84,7 @@
 				>
 					<GanttChart
 						:filters="filters"
+						:configuration="configuration"
 						:tasks="tasks"
 						:is-loading="isLoading"
 						:default-task-start-date="defaultTaskStartDate"
@@ -91,6 +92,7 @@
 						:reorderable="canWrite && configuration.row_order === 'manual'"
 						@update:task="updateTask"
 						@update:position="updatePosition"
+						@update:configuration="next => update(() => next)"
 					/>
 					<TaskForm
 						v-if="canWrite"
