@@ -63,11 +63,15 @@ test.describe('Project View List', () => {
 		await page.locator('.task-add textarea').fill('Parent multi task\n  Sub multi task')
 		await page.locator('.task-add textarea').press('Enter')
 
-		await expect(page.locator('.tasks')).toContainText('Sub multi task')
+		await expect(page.locator('.tasks')).toContainText('Parent multi task')
 
+		// The subtask relation must survive a reload; subtasks start collapsed, so expand the parent first
 		await page.reload()
 		await expect(page.locator('ul.tasks > div > .single-task')).toBeVisible()
 		await expect(page.locator('ul.tasks > div > .single-task').first()).toContainText('Parent multi task')
+		await expect(page.locator('.subtask-nested')).toHaveCount(0)
+
+		await page.locator('.single-task .collapse-toggle:not(.collapse-toggle-left)').click()
 		await expect(page.locator('ul.tasks > div > .subtask-nested')).toBeVisible()
 		await expect(page.locator('.subtask-nested')).toContainText('Sub multi task')
 	})
@@ -221,27 +225,35 @@ test.describe('Project View List', () => {
 			project_id: projects[0].id,
 		}, false)
 
-		// Make task 2 a subtask of task 1
+		// Make task 2 a subtask of task 1: task 1 has the subtask 2, task 2 has the parent task 1
 		await TaskRelationFactory.create(1, {
 			id: 1,
-			task_id: 2,
-			other_task_id: 1,
+			task_id: 1,
+			other_task_id: 2,
 			relation_kind: 'subtask',
 		}, false)
 		await TaskRelationFactory.create(1, {
 			id: 2,
-			task_id: 1,
-			other_task_id: 2,
+			task_id: 2,
+			other_task_id: 1,
 			relation_kind: 'parenttask',
 		}, false)
 
 		await page.goto(`/projects/${projects[0].id}/${projects[0].views[0].id}`)
 
+		// subtasks start collapsed: only the parent is shown at first
 		await expect(page.locator('.tasks')).toContainText('Parent Task')
-		await expect(page.locator('.tasks')).toContainText('Subtask Same Project')
-
+		await expect(page.locator('.tasks')).not.toContainText('Subtask Same Project')
 		await expect(page.locator('ul.tasks > div > .single-task')).toBeVisible()
+		await expect(page.locator('.subtask-nested')).toHaveCount(0)
+
+		await page.locator('.single-task .collapse-toggle:not(.collapse-toggle-left)').click()
+
+		// the subtask is nested under its parent and not also listed at the top level
 		await expect(page.locator('ul.tasks > div > .subtask-nested')).toBeVisible()
+		await expect(page.locator('ul.tasks > div > .subtask-nested')).toContainText('Subtask Same Project')
+		await expect(page.locator('ul.tasks > div > .single-task')).toHaveCount(1)
+		await expect(page.locator('ul.tasks > div > .single-task')).not.toContainText('Subtask Same Project')
 	})
 
 	test('Should respect filter query parameter from URL', async ({authenticatedPage: page}) => {
