@@ -116,7 +116,7 @@
 												@keydown.stop
 												@click="openTaskById(row.node.task.id)"
 											>
-												{{ row.node.task.title }}
+												<span class="gantt-row-name-text">{{ row.node.task.title }}</span>
 											</button>
 										</div>
 										<div class="gantt-row-content">
@@ -1205,7 +1205,9 @@ onUnmounted(() => {
 }
 
 .gantt-row-name {
+	display: flex;
 	flex: 1 1 0;
+	align-items: center;
 	min-inline-size: 0;
 	block-size: 100%;
 	padding-block: 0;
@@ -1215,10 +1217,19 @@ onUnmounted(() => {
 	color: var(--grey-800);
 	font-size: .85rem;
 	text-align: start;
-	text-overflow: ellipsis;
-	white-space: nowrap;
 	overflow: hidden;
 	cursor: pointer;
+
+	// Up to two lines in the 40px row, so a narrow column (a phone) still shows most of a name
+	.gantt-row-name-text {
+		display: -webkit-box;
+		min-inline-size: 0;
+		overflow: hidden;
+		line-height: 1.2;
+		overflow-wrap: anywhere;
+		-webkit-box-orient: vertical;
+		-webkit-line-clamp: 2;
+	}
 
 	&:hover,
 	&:focus-visible {
