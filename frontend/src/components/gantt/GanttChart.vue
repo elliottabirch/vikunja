@@ -144,15 +144,16 @@
 									</div>
 								</GanttRow>
 							</template>
+							<!-- Inside the rows, so the sticky name column of a row stays above the arrows when the chart is scrolled sideways -->
+							<GanttRelationArrows
+								v-if="relationArrows.length > 0"
+								:style="{insetInlineStart: `${leftGutter}px`}"
+								:arrows="relationArrows"
+								:width="totalWidth"
+								:height="totalHeight"
+								:row-height="ROW_HEIGHT"
+							/>
 						</div>
-						<GanttRelationArrows
-							v-if="relationArrows.length > 0"
-							:style="{insetInlineStart: `${leftGutter}px`}"
-							:arrows="relationArrows"
-							:width="totalWidth"
-							:height="totalHeight"
-							:row-height="ROW_HEIGHT"
-						/>
 					</div>
 				</template>
 			</GanttChartBody>
