@@ -1,4 +1,4 @@
-import {watch, type Ref} from 'vue'
+import {toValue, watch, type MaybeRefOrGetter, type Ref} from 'vue'
 import type {RouteLocationNormalized, LocationQueryRaw} from 'vue-router'
 
 import {useViewFiltersStore} from '@/stores/viewFilters'
@@ -10,6 +10,7 @@ import {useRouteFilters, type UseRouteFiltersReturn} from '@/composables/useRout
 import {useGanttTaskList, type UseGanttTaskListReturn} from './useGanttTaskList'
 
 import type {TaskFilterParams} from '@/client/queries/tasks'
+import type {GanttRowOrder} from '@/helpers/ganttViewConfiguration'
 
 import type {DateISO} from '@/types/DateISO'
 import type {DateKebab} from '@/types/DateKebab'
@@ -21,11 +22,17 @@ export interface GanttFilters {
 	dateFrom: DateISO
 	dateTo: DateISO
 	showTasksWithoutDates: boolean
+	// Mirror of the row order argument of useGanttFilters (it comes from the shared view settings,
+	// not from the URL). Kept here because the chart in this branch still reads filters.order.
 	order: GanttOrder
 }
 
 // 'manual' shows rows in the order saved for the view (task positions), 'startDate' sorts them by date.
 export type GanttOrder = 'startDate' | 'manual'
+
+function rowOrderToGanttOrder(rowOrder: GanttRowOrder): GanttOrder {
+	return rowOrder === 'manual' ? 'manual' : 'startDate'
+}
 
 const DEFAULT_SHOW_TASKS_WITHOUT_DATES = false
 
@@ -43,19 +50,20 @@ function getDefaultDateTo() {
 }
 
 // FIXME: use zod for this
-function ganttRouteToFilters(route: Partial<RouteLocationNormalized>, projectId: number, viewId: number): GanttFilters {
+function ganttRouteToFilters(route: Partial<RouteLocationNormalized>, projectId: number, viewId: number, order: GanttOrder): GanttFilters {
 	return {
 		projectId,
 		viewId,
 		dateFrom: parseDateProp(route.query?.dateFrom as DateKebab) || getDefaultDateFrom(),
 		dateTo: parseDateProp(route.query?.dateTo as DateKebab) || getDefaultDateTo(),
 		showTasksWithoutDates: parseBooleanProp(route.query?.showTasksWithoutDates as string) || DEFAULT_SHOW_TASKS_WITHOUT_DATES,
-		order: route.query?.order === 'manual' ? 'manual' : 'startDate',
+		// The row order is not read from the URL: an old ?order=manual link is ignored.
+		order,
 	}
 }
 
-function ganttGetDefaultFilters(projectId: number, viewId: number): GanttFilters {
-	return ganttRouteToFilters({}, projectId, viewId)
+function ganttGetDefaultFilters(projectId: number, viewId: number, order: GanttOrder): GanttFilters {
+	return ganttRouteToFilters({}, projectId, viewId, order)
 }
 
 // FIXME: use zod for this
@@ -73,10 +81,6 @@ function ganttFiltersToRoute(filters: GanttFilters) {
 
 	if (filters.showTasksWithoutDates) {
 		query.showTasksWithoutDates = String(filters.showTasksWithoutDates)
-	}
-
-	if (filters.order === 'manual') {
-		query.order = filters.order
 	}
 
 	return {
@@ -116,8 +120,10 @@ export function useGanttFilters(
 	route: Ref<RouteLocationNormalized>,
 	projectId: Ref<number>,
 	viewId: Ref<number>,
+	rowOrder: MaybeRefOrGetter<GanttRowOrder>,
 ): UseGanttFiltersReturn {
 	const viewFiltersStore = useViewFiltersStore()
+	const currentOrder = () => rowOrderToGanttOrder(toValue(rowOrder))
 
 	// Ids come from the props and not from the route: while the task detail modal is open, gantt
 	// renders as its backdrop and the current route is the task, without any project params.
@@ -127,10 +133,19 @@ export function useGanttFilters(
 		setDefaultFilters,
 	} = useRouteFilters<GanttFilters>(
 		route,
-		() => ganttGetDefaultFilters(projectId.value, viewId.value),
-		r => ganttRouteToFilters(r, projectId.value, viewId.value),
+		() => ganttGetDefaultFilters(projectId.value, viewId.value, currentOrder()),
+		r => ganttRouteToFilters(r, projectId.value, viewId.value, currentOrder()),
 		ganttFiltersToRoute,
 		['project.view'],
+	)
+
+	// Follow the row order from the shared settings. Nothing about it goes into the URL or the store.
+	watch(
+		currentOrder,
+		order => {
+			filters.value.order = order
+		},
+		{flush: 'sync'},
 	)
 
 	// Sync filters to store whenever they change (for view tab navigation)
